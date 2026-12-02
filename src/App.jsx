@@ -11,12 +11,12 @@ import {
 } from 'firebase/auth'; 
 import { 
   BookOpen, Clock, CheckCircle, 
-  PenTool, User, Building2, Save, Search, Printer, 
+  PenTool, User, Building2, Save, Search, 
   Trash2, CheckSquare, RefreshCcw, AlertCircle, 
-  Calendar, Filter, Download, X, StickyNote,
+  Filter, Download, X, StickyNote,
   ChevronDown, Check, Edit, 
   AlertTriangle, FileText, Eraser,
-  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink
+  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash
 } from 'lucide-react';
 
 // ------------------------------------------------------------------
@@ -37,25 +37,48 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 
 // --- Constants ---
-const LAST_OLD_SYSTEM_NUMBER = 338; 
-
 const DEPARTMENTS = [
   "ฝ่ายบริหาร", "ส่วนทัณฑปฏิบัติ", "ส่วนปกครองผู้ต้องขัง", "ส่วนรักษาการณ์",
   "ส่วนสวัสดิการฯ", "ส่วนสถานพยาบาล", "ส่วนพัฒนาผู้ต้องขัง 1", "ส่วนพัฒนาผู้ต้องขัง 2", "หน่วยงานภายนอก/อื่นๆ"
 ];
 
-// Theme Colors (Deep Twilight - Muted & Modern)
+// 📅 คำนวณปีงบประมาณราชการอัตโนมัติ (ตั้งแต่ 1 ต.ค. ขึ้นปีงบประมาณใหม่)
+const getFiscalYearBE = (date = new Date()) => {
+  const yearCE = date.getFullYear();
+  const month = date.getMonth(); // 0 = Jan ... 9 = Oct
+  return month >= 9 ? yearCE + 544 : yearCE + 543;
+};
+
+const CURRENT_FISCAL_YEAR = getFiscalYearBE(); // เช่น ธ.ค. 2026 -> 2570
+const CURRENT_FY_SHORT = String(CURRENT_FISCAL_YEAR).slice(-2); // "70"
+
+// ตรวจสอบปีงบประมาณของรายการเอกสาร (รองรับทั้งเอกสารใหม่และเอกสารเก่าปี 69)
+const getDocFiscalYear = (doc) => {
+  if (doc.fiscalYear) return Number(doc.fiscalYear);
+  const d = doc.receivedAt instanceof Date ? doc.receivedAt : new Date();
+  return getFiscalYearBE(d);
+};
+
+// แสดงเลขรับในรูปแบบ ".../70" (หรือ ".../69" สำหรับเอกสารปีเก่า)
+const formatDocNumber = (doc) => {
+  if (doc.displayNumber) return doc.displayNumber;
+  if (!doc.runningNumber) return '-';
+  const fyShort = String(getDocFiscalYear(doc)).slice(-2);
+  return `${doc.runningNumber}/${fyShort}`;
+};
+
+// Theme Colors (Deep Twilight - Clear & Readable)
 const URGENCY_LEVELS = [
-  { id: 'normal', label: 'ปกติ', color: 'bg-slate-700/30 text-slate-300 border-slate-600/30 hover:bg-slate-600/40' },
-  { id: 'urgent', label: 'ด่วน', color: 'bg-orange-500/10 text-orange-200 border-orange-500/20 hover:bg-orange-500/20' },
-  { id: 'very_urgent', label: 'ด่วนมาก', color: 'bg-rose-500/10 text-rose-200 border-rose-500/20 hover:bg-rose-500/20' },
-  { id: 'most_urgent', label: 'ด่วนที่สุด', color: 'bg-red-500/20 text-red-100 border-red-500/30 hover:bg-red-500/30 shadow-[0_0_15px_rgba(239,68,68,0.15)] animate-pulse-slow' }
+  { id: 'normal', label: 'ปกติ', color: 'bg-slate-700/40 text-slate-200 border-slate-500/30 hover:bg-slate-600/50' },
+  { id: 'urgent', label: 'ด่วน', color: 'bg-orange-500/15 text-orange-200 border-orange-500/30 hover:bg-orange-500/25' },
+  { id: 'very_urgent', label: 'ด่วนมาก', color: 'bg-rose-500/15 text-rose-200 border-rose-500/30 hover:bg-rose-500/25' },
+  { id: 'most_urgent', label: 'ด่วนที่สุด', color: 'bg-red-500/25 text-red-100 border-red-500/40 hover:bg-red-500/35 shadow-[0_0_15px_rgba(239,68,68,0.2)]' }
 ];
 
 const STATUS_LEVELS = {
-  'pending': { label: 'รอเสนอ', color: 'bg-amber-500/10 text-amber-200 border-amber-500/20', icon: Clock, titleColor: 'text-slate-100', borderColor: 'border-amber-500/30' },
-  'signed': { label: 'เซ็นแล้ว', color: 'bg-emerald-500/10 text-emerald-200 border-emerald-500/20', icon: CheckSquare, titleColor: 'text-emerald-300', borderColor: 'border-emerald-500/30' },
-  'returned': { label: 'คืนเรื่อง', color: 'bg-red-500/10 text-red-200 border-red-500/20', icon: RefreshCcw, titleColor: 'text-red-300', borderColor: 'border-red-500/30' },
+  'pending': { label: 'รอเสนอ', color: 'bg-amber-500/15 text-amber-200 border border-amber-500/30', icon: Clock, titleColor: 'text-slate-100', borderColor: 'border-amber-500/30' },
+  'signed': { label: 'เซ็นแล้ว', color: 'bg-emerald-500/15 text-emerald-200 border border-emerald-500/30', icon: CheckSquare, titleColor: 'text-emerald-300', borderColor: 'border-emerald-500/30' },
+  'returned': { label: 'คืนเรื่อง', color: 'bg-red-500/15 text-red-200 border border-red-500/30', icon: RefreshCcw, titleColor: 'text-red-300', borderColor: 'border-red-500/30' },
 };
 
 // --- Helper: Compress Image before sending to Gemini Vision API ---
@@ -154,36 +177,36 @@ const analyzeDocumentWithGemini = async (apiKey, base64Data, mimeType) => {
 // --- Custom Components ---
 
 const MourningSash = () => (
-  <div className="fixed top-0 right-0 z-[9998] pointer-events-none w-24 h-24 overflow-hidden mix-blend-overlay opacity-50 no-print">
+  <div className="fixed top-0 right-0 z-[9998] pointer-events-none w-24 h-24 overflow-hidden mix-blend-overlay opacity-50">
     <div className="absolute top-0 right-0 w-[150%] h-8 bg-black transform rotate-45 translate-x-[28%] translate-y-[50%] origin-bottom-right shadow-2xl flex items-center justify-center border-b border-white/5">
        <div className="w-2 h-2 bg-slate-500 rounded-full shadow-inner ring-1 ring-white/10" />
     </div>
   </div>
 );
 
-// 🎨 Twilight Glass Inputs
+// 🎨 Twilight Glass Inputs (ขนาดตัวอักษรใหญ่ อ่านง่าย)
 const GlassInput = (props) => (
   <input 
     {...props}
-    className={`w-full px-4 py-3 bg-[#1e293b]/40 border border-white/5 rounded-xl text-sm text-slate-200 focus:border-indigo-400/30 focus:ring-1 focus:ring-indigo-400/20 focus:bg-[#1e293b]/60 outline-none transition-all placeholder:text-slate-500 hover:border-white/10 shadow-inner disabled:opacity-50 disabled:cursor-not-allowed ${props.className || ''}`}
+    className={`w-full px-4 py-3 bg-[#1e293b]/50 border border-white/10 rounded-xl text-base text-slate-100 focus:border-indigo-400/50 focus:ring-1 focus:ring-indigo-400/30 focus:bg-[#1e293b]/70 outline-none transition-all placeholder:text-slate-500 hover:border-white/20 shadow-inner disabled:opacity-50 disabled:cursor-not-allowed ${props.className || ''}`}
   />
 );
 
 const GlassTextArea = (props) => (
   <textarea 
     {...props}
-    className={`w-full px-4 py-3 bg-[#1e293b]/40 border border-white/5 rounded-xl text-sm text-slate-200 focus:border-indigo-400/30 focus:ring-1 focus:ring-indigo-400/20 focus:bg-[#1e293b]/60 outline-none transition-all placeholder:text-slate-500 hover:border-white/10 resize-none shadow-inner disabled:opacity-50 disabled:cursor-not-allowed ${props.className || ''}`}
+    className={`w-full px-4 py-3 bg-[#1e293b]/50 border border-white/10 rounded-xl text-base text-slate-100 leading-relaxed focus:border-indigo-400/50 focus:ring-1 focus:ring-indigo-400/30 focus:bg-[#1e293b]/70 outline-none transition-all placeholder:text-slate-500 hover:border-white/20 resize-none shadow-inner disabled:opacity-50 disabled:cursor-not-allowed ${props.className || ''}`}
   />
 );
 
 // 🎨 Twilight Glass Card
 const GlassCard = ({ children, className = "" }) => (
-  <div className={`bg-[#0f172a]/60 backdrop-blur-xl border border-white/[0.05] shadow-2xl rounded-2xl ${className}`}>
+  <div className={`bg-[#0f172a]/70 backdrop-blur-xl border border-white/[0.08] shadow-2xl rounded-2xl ${className}`}>
     {children}
   </div>
 );
 
-// Custom Select - Twilight Style
+// Custom Select - Larger Font
 const CustomSelect = ({ label, value, options, onChange, icon: Icon, placeholder = "เลือกรายการ...", disabled }) => {
   const [isOpen, setIsOpen] = useState(false);
   const wrapperRef = useRef(null);
@@ -204,22 +227,22 @@ const CustomSelect = ({ label, value, options, onChange, icon: Icon, placeholder
 
   return (
     <div className={`space-y-1.5 relative ${disabled ? 'opacity-50 pointer-events-none' : ''}`} ref={wrapperRef}>
-      {label && <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider ml-1">{label}</label>}
+      {label && <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 block">{label}</label>}
       <div 
         onClick={() => !disabled && setIsOpen(!isOpen)}
-        className={`w-full px-4 py-3 bg-[#1e293b]/40 border rounded-xl text-sm flex items-center justify-between transition-all duration-200 cursor-pointer group shadow-sm ${isOpen ? 'border-indigo-400/30 bg-[#1e293b]/60' : 'border-white/5 hover:border-white/10 hover:bg-[#1e293b]/50'}`}
+        className={`w-full px-4 py-3 bg-[#1e293b]/50 border rounded-xl text-base flex items-center justify-between transition-all duration-200 cursor-pointer group shadow-sm ${isOpen ? 'border-indigo-400/40 bg-[#1e293b]/70' : 'border-white/10 hover:border-white/20 hover:bg-[#1e293b]/60'}`}
       >
           <div className="flex items-center gap-3 overflow-hidden">
-             {Icon && <Icon size={16} className={`transition-colors ${isOpen ? 'text-indigo-300' : 'text-slate-500 group-hover:text-slate-300'}`} />}
-             <span className={`truncate font-medium ${value === 'all' || !value ? 'text-slate-500' : 'text-slate-200'}`}>
+             {Icon && <Icon size={18} className={`shrink-0 transition-colors ${isOpen ? 'text-indigo-300' : 'text-slate-400 group-hover:text-slate-200'}`} />}
+             <span className={`truncate font-medium ${value === 'all' || !value ? 'text-slate-400' : 'text-slate-100'}`}>
                 {getDisplayLabel()}
              </span>
           </div>
-          <ChevronDown size={16} className={`text-slate-500 transition-transform duration-300 ${isOpen ? 'rotate-180 text-indigo-300' : ''}`} />
+          <ChevronDown size={18} className={`shrink-0 text-slate-400 transition-transform duration-300 ${isOpen ? 'rotate-180 text-indigo-300' : ''}`} />
       </div>
 
       {isOpen && (
-        <div className="absolute z-[100] w-full mt-2 bg-[#1e293b] border border-white/5 rounded-xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.8)] max-h-60 overflow-auto p-1.5 animate-in fade-in zoom-in-95 duration-200 custom-scrollbar ring-1 ring-white/5">
+        <div className="absolute z-[100] w-full mt-2 bg-[#1e293b] border border-white/10 rounded-xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.8)] max-h-64 overflow-auto p-1.5 animate-in fade-in zoom-in-95 duration-200 custom-scrollbar ring-1 ring-white/5">
           {options.map((opt, idx) => {
             const val = typeof opt === 'string' ? opt : opt.value;
             const lab = typeof opt === 'string' ? opt : opt.label;
@@ -227,10 +250,10 @@ const CustomSelect = ({ label, value, options, onChange, icon: Icon, placeholder
               <div 
                 key={idx} 
                 onClick={(e) => { e.stopPropagation(); onChange(val); setIsOpen(false); }} 
-                className={`px-3 py-2.5 text-xs rounded-lg cursor-pointer mb-0.5 flex justify-between items-center transition-all ${val === value ? 'bg-indigo-500/20 text-indigo-200 font-medium border border-indigo-500/10' : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'}`}
+                className={`px-3.5 py-2.5 text-sm rounded-lg cursor-pointer mb-0.5 flex justify-between items-center transition-all ${val === value ? 'bg-indigo-500/25 text-indigo-100 font-semibold border border-indigo-500/20' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}
               >
                 <span>{lab}</span>
-                {val === value && <Check size={14} className="text-indigo-300" />}
+                {val === value && <Check size={16} className="text-indigo-300" />}
               </div>
             );
           })}
@@ -246,18 +269,18 @@ const DeleteButton = ({ onDelete }) => {
   const handleClick = (e) => { e.stopPropagation(); if (confirming) { onDelete(); setConfirming(false); } else { setConfirming(true); } };
 
   if (confirming) return (
-    <button onClick={handleClick} className="bg-red-500/10 text-red-300 border border-red-500/30 px-2 py-1.5 rounded-lg text-[10px] font-bold transition-all hover:bg-red-500/20 animate-in fade-in zoom-in">
-      ยืนยัน?
+    <button onClick={handleClick} className="bg-red-500/20 text-red-200 border border-red-500/40 px-3 py-1.5 rounded-lg text-xs font-bold transition-all hover:bg-red-500/30 animate-in fade-in zoom-in">
+      ยืนยันลบ?
     </button>
   );
   return (
-    <button onClick={handleClick} className="p-2 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors">
-      <Trash2 size={16}/>
+    <button onClick={handleClick} className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors" title="ลบรายการ">
+      <Trash2 size={18}/>
     </button>
   );
 };
 
-// 🔑 API Key Settings Modal (สำหรับสแกนหนังสือด้วย AI)
+// 🔑 API Key Settings Modal
 const ApiKeyModal = ({ isOpen, onClose, apiKey, onSaveKey }) => {
   const [tempKey, setTempKey] = useState(apiKey || '');
   const [showKey, setShowKey] = useState(false);
@@ -280,21 +303,21 @@ const ApiKeyModal = ({ isOpen, onClose, apiKey, onSaveKey }) => {
         <div className="flex justify-between items-start mb-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-indigo-500/20 border border-indigo-500/30 text-indigo-300">
-              <Sparkles size={18} />
+              <Sparkles size={20} />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-100">ตั้งค่า AI สแกนหนังสือราชการ</h3>
-              <p className="text-[11px] text-slate-400">ใช้ Gemini API (ฟรี) เพื่ออ่านรูปถ่ายหน้าแรกอัตโนมัติ</p>
+              <h3 className="text-base font-bold text-slate-100">ตั้งค่า AI สแกนหนังสือราชการ</h3>
+              <p className="text-xs text-slate-400 mt-0.5">ใช้ Gemini API (ฟรี) เพื่ออ่านรูปถ่ายหน้าแรกอัตโนมัติ</p>
             </div>
           </div>
-          <button onClick={onClose} className="text-slate-500 hover:text-slate-200 p-1.5 rounded-lg hover:bg-white/5">
-            <X size={18} />
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-200 p-1.5 rounded-lg hover:bg-white/5">
+            <X size={20} />
           </button>
         </div>
 
         <form onSubmit={handleSave} className="space-y-4">
           <div>
-            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5 ml-1">
+            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5 ml-1">
               Gemini API Key
             </label>
             <div className="relative">
@@ -303,39 +326,39 @@ const ApiKeyModal = ({ isOpen, onClose, apiKey, onSaveKey }) => {
                 value={tempKey}
                 onChange={(e) => setTempKey(e.target.value)}
                 placeholder="AIzaSy..."
-                className="pr-10 !bg-slate-900/70"
+                className="pr-11 !bg-slate-900/70"
               />
               <button
                 type="button"
                 onClick={() => setShowKey(!showKey)}
-                className="absolute right-3 top-3 text-slate-500 hover:text-slate-300"
+                className="absolute right-3.5 top-3.5 text-slate-400 hover:text-slate-200"
               >
-                {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                {showKey ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
           </div>
 
-          <div className="p-3 rounded-xl bg-slate-900/60 border border-white/5 text-[11px] text-slate-400 space-y-1.5 leading-relaxed">
-            <p className="font-semibold text-slate-300">วิธีรับ API Key ฟรี (ทำครั้งเดียว):</p>
-            <ol className="list-decimal list-inside space-y-1 text-slate-400">
-              <li>กดเปิดลิงก์ <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer" className="text-indigo-400 hover:text-indigo-300 underline inline-flex items-center gap-1">Google AI Studio <ExternalLink size={10} /></a></li>
-              <li>ล็อกอินบัญชี Google แล้วกดปุ่ม <b className="text-slate-200">Create API Key</b></li>
+          <div className="p-3.5 rounded-xl bg-slate-900/60 border border-white/5 text-xs text-slate-300 space-y-1.5 leading-relaxed">
+            <p className="font-bold text-slate-200">วิธีรับ API Key ฟรี (ทำครั้งเดียว):</p>
+            <ol className="list-decimal list-inside space-y-1 text-slate-300">
+              <li>กดเปิดลิงก์ <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer" className="text-indigo-400 hover:text-indigo-300 underline inline-flex items-center gap-1 font-semibold">Google AI Studio <ExternalLink size={12} /></a></li>
+              <li>ล็อกอินบัญชี Google แล้วกดปุ่ม <b className="text-white">Create API Key</b></li>
               <li>คัดลอกรหัสที่ขึ้นต้นด้วย <code className="text-indigo-300">AIza...</code> มาวางในช่องด้านบน</li>
             </ol>
-            <p className="text-[10px] text-slate-500 pt-1">* รหัสจะถูกบันทึกไว้ในเบราว์เซอร์ของเครื่องนี้เท่านั้น</p>
+            <p className="text-[11px] text-slate-400 pt-1">* รหัสจะถูกบันทึกไว้ในเบราว์เซอร์ของเครื่องนี้เท่านั้น</p>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all"
+              className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all"
             >
               ยกเลิก
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-500 transition-all shadow-lg shadow-indigo-900/30"
+              className="px-5 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 text-white hover:bg-indigo-500 transition-all shadow-lg shadow-indigo-900/30"
             >
               บันทึก API Key
             </button>
@@ -346,7 +369,7 @@ const ApiKeyModal = ({ isOpen, onClose, apiKey, onSaveKey }) => {
   );
 };
 
-// 🔥 Optimized: Document Card
+// 🔥 Document Card (ตัวหนังสือใหญ่ ชัดเจน เลขรับแบบ .../70)
 const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handleDelete }) => {
   const statusConfig = STATUS_LEVELS[doc.status] || STATUS_LEVELS['pending'];
   const urgencyStyle = URGENCY_LEVELS.find(u => u.id === doc.urgency);
@@ -354,41 +377,87 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handle
   const formatDate = (d) => d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
   const formatTime = (d) => d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
   
-  const getUrgencyBadge = () => <span className={`text-[9px] px-2.5 py-1 rounded-md border font-medium ${urgencyStyle?.color || ''}`}>{urgencyStyle?.label || 'ปกติ'}</span>;
+  const getUrgencyBadge = () => (
+    <span className={`text-xs px-2.5 py-1 rounded-lg border font-bold ${urgencyStyle?.color || ''}`}>
+      {urgencyStyle?.label || 'ปกติ'}
+    </span>
+  );
+
+  const docNumText = formatDocNumber(doc);
+  const [mainNum, fyPart] = docNumText.includes('/') ? docNumText.split('/') : [docNumText, ''];
 
   return (
-    <div className="group relative bg-[#1e293b]/30 hover:bg-[#1e293b]/60 rounded-xl border border-white/[0.05] p-4 transition-all duration-200 hover:border-indigo-500/20 hover:shadow-lg flex gap-4 sm:gap-5">
-      <div className={`absolute left-0 top-3 bottom-3 w-0.5 rounded-r-full ${urgencyStyle?.color.split(' ')[0].replace('/40','').replace('/10','') || 'bg-slate-600'}`}></div>
+    <div className="group relative bg-[#1e293b]/40 hover:bg-[#1e293b]/70 rounded-2xl border border-white/[0.07] p-4 sm:p-5 transition-all duration-200 hover:border-indigo-500/30 hover:shadow-lg flex gap-4 sm:gap-5">
+      <div className={`absolute left-0 top-3 bottom-3 w-1 rounded-r-full ${urgencyStyle?.color.split(' ')[0].replace('/40','').replace('/15','') || 'bg-slate-600'}`}></div>
       
-      <div className="flex flex-col items-center justify-center min-w-[46px] sm:min-w-[50px] pl-1">
-          <span className={`text-xl font-bold ${statusConfig.titleColor} tracking-tight`}>{doc.runningNumber || '-'}</span>
-          <span className="text-[8px] font-bold text-slate-500 uppercase tracking-widest mt-1">เลขรับ</span>
+      {/* กล่องเลขรับ .../70 */}
+      <div className="flex flex-col items-center justify-center min-w-[74px] sm:min-w-[88px] px-2 py-2 bg-slate-900/60 rounded-xl border border-white/5 shrink-0">
+          <div className="flex items-baseline gap-0.5">
+            <span className={`text-2xl sm:text-3xl font-extrabold ${statusConfig.titleColor} tracking-tight leading-none`}>
+              {mainNum}
+            </span>
+            {fyPart && (
+              <span className="text-sm sm:text-base font-bold text-slate-400 leading-none">
+                /{fyPart}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mt-1.5">เลขรับ</span>
       </div>
 
+      {/* รายละเอียดเรื่อง */}
       <div className="flex-1 min-w-0 py-0.5">
-          <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+          <div className="flex items-center gap-2.5 mb-2 flex-wrap">
             {getUrgencyBadge()}
-            <span className="text-[10px] font-medium text-slate-500 flex items-center gap-1"><Clock size={10} /> {formatDate(doc.receivedAt)} • {formatTime(doc.receivedAt)}</span>
+            <span className="text-xs sm:text-sm font-medium text-slate-400 flex items-center gap-1.5">
+              <Clock size={14} className="text-slate-500" /> {formatDate(doc.receivedAt)} • {formatTime(doc.receivedAt)} น.
+            </span>
           </div>
-          <h3 onClick={() => setDetailDoc(doc)} className={`text-sm font-bold mb-1.5 truncate cursor-pointer hover:text-white transition-colors ${statusConfig.titleColor}`}>{doc.subject}</h3>
-          <div className="flex flex-wrap gap-y-1 gap-x-3 text-[10px] text-slate-400">
-            <span className="flex items-center gap-1"><Building2 size={10} className="text-slate-500"/> {doc.department}</span>
-            <span className="flex items-center gap-1"><User size={10} className="text-slate-500"/> รับโดย {doc.receiverName}</span>
+
+          <h3
+            onClick={() => setDetailDoc(doc)}
+            className={`text-base sm:text-lg font-bold mb-2 leading-snug cursor-pointer hover:text-white transition-colors line-clamp-2 ${statusConfig.titleColor}`}
+          >
+            {doc.subject}
+          </h3>
+
+          <div className="flex flex-wrap gap-y-1.5 gap-x-4 text-xs sm:text-sm text-slate-300">
+            <span className="flex items-center gap-1.5 font-medium">
+              <Building2 size={14} className="text-indigo-400 shrink-0"/> {doc.department}
+            </span>
+            <span className="flex items-center gap-1.5 text-slate-400">
+              <User size={14} className="text-slate-500 shrink-0"/> รับโดย <span className="text-slate-200 font-medium">{doc.receiverName}</span>
+            </span>
           </div>
+
           {(doc.note || doc.returnReason) && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {doc.note && <span className="text-[9px] px-1.5 py-0.5 bg-slate-800 rounded text-slate-400 border border-slate-700/50 truncate max-w-[240px]">{doc.note}</span>}
-              {doc.returnReason && <span className="text-[9px] px-1.5 py-0.5 bg-red-900/20 rounded text-red-300 border border-red-500/20 truncate max-w-[240px]">คืน: {doc.returnReason}</span>}
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {doc.note && (
+                <span className="text-xs sm:text-sm px-2.5 py-1 bg-slate-800/80 rounded-lg text-slate-300 border border-slate-700/70 max-w-full truncate">
+                  📌 {doc.note}
+                </span>
+              )}
+              {doc.returnReason && (
+                <span className="text-xs sm:text-sm px-2.5 py-1 bg-red-900/25 rounded-lg text-red-200 border border-red-500/30 max-w-full truncate">
+                  ⚠️ คืนเรื่อง: {doc.returnReason}
+                </span>
+              )}
             </div>
           )}
       </div>
 
-      <div className={`flex flex-col justify-between items-end pl-3 sm:pl-4 border-l border-white/[0.05]`}>
-          <div onClick={() => handleStatusToggle(doc.id, doc.status)} className={`cursor-pointer transform transition-transform hover:scale-105 active:scale-95 px-2.5 py-1 rounded-md text-[9px] font-bold flex items-center gap-1.5 whitespace-nowrap ${statusConfig.color}`}>
-            {statusConfig.icon && React.createElement(statusConfig.icon, { size: 12 })} {statusConfig.label}
+      {/* ปุ่มสถานะ & จัดการ */}
+      <div className="flex flex-col justify-between items-end pl-3 sm:pl-4 border-l border-white/[0.06] shrink-0">
+          <div
+            onClick={() => handleStatusToggle(doc.id, doc.status)}
+            className={`cursor-pointer transform transition-transform hover:scale-105 active:scale-95 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 whitespace-nowrap ${statusConfig.color}`}
+          >
+            {statusConfig.icon && React.createElement(statusConfig.icon, { size: 15 })} {statusConfig.label}
           </div>
           <div className="flex gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity mt-2">
-            <button onClick={() => setDetailDoc(doc)} className="p-1.5 text-slate-500 hover:text-slate-200 hover:bg-white/5 rounded-md transition-colors"><Edit size={14}/></button>
+            <button onClick={() => setDetailDoc(doc)} className="p-2 text-slate-400 hover:text-slate-100 hover:bg-white/10 rounded-lg transition-colors" title="แก้ไขรายละเอียด">
+              <Edit size={17}/>
+            </button>
             <DeleteButton onDelete={() => handleDelete(doc.id)}/>
           </div>
       </div>
@@ -396,8 +465,9 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handle
   );
 });
 
-// 📝 Detail Modal
+// 📝 Detail Modal (ขยายตัวอักษรให้อ่านสบายตา + แก้เลขรับได้ด้วยเผื่อต้องปรับ)
 const DetailModal = ({ docItem, onClose, onSave }) => {
+  const [editRunningNumber, setEditRunningNumber] = useState(docItem.runningNumber || '');
   const [editSubject, setEditSubject] = useState(docItem.subject || '');
   const [editNote, setEditNote] = useState(docItem.note || '');
   const [returnReason, setReturnReason] = useState(docItem.returnReason || '');
@@ -405,67 +475,98 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
   const [saving, setSaving] = useState(false);
 
   const statusConfig = STATUS_LEVELS[docItem.status] || STATUS_LEVELS['pending'];
+  const docFyShort = String(getDocFiscalYear(docItem)).slice(-2);
 
   const handleSave = async () => {
     setSaving(true);
-    await onSave(docItem.id, { subject: editSubject, note: editNote, returnReason: returnReason, department: editDepartment });
+    const parsedNum = parseInt(editRunningNumber, 10);
+    const updatedFields = {
+      subject: editSubject,
+      note: editNote,
+      returnReason: returnReason,
+      department: editDepartment,
+    };
+    if (!isNaN(parsedNum) && parsedNum > 0) {
+      updatedFields.runningNumber = parsedNum;
+      updatedFields.displayNumber = `${parsedNum}/${docFyShort}`;
+    }
+    await onSave(docItem.id, updatedFields);
     setSaving(false);
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-in fade-in zoom-in-95 duration-200">
-      <GlassCard className="w-full max-w-3xl flex flex-col max-h-[85vh] overflow-hidden bg-[#1e293b]/95 !border-slate-700/30">
-        <div className="p-6 border-b border-white/[0.05] flex justify-between items-start bg-slate-900/30">
-          <div className="flex gap-5">
-             <div className="bg-[#0f172a]/50 p-4 rounded-2xl border border-white/5 shadow-inner min-w-[80px] flex items-center justify-center">
-                <span className="text-3xl font-black text-slate-200 tracking-tighter">{docItem.runningNumber || '-'}</span>
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 animate-in fade-in zoom-in-95 duration-200">
+      <GlassCard className="w-full max-w-3xl flex flex-col max-h-[88vh] overflow-hidden bg-[#1e293b]/95 !border-slate-700/40">
+        <div className="p-6 border-b border-white/[0.08] flex justify-between items-start bg-slate-900/40">
+          <div className="flex gap-5 items-center">
+             <div className="bg-[#0f172a]/70 px-5 py-3.5 rounded-2xl border border-white/10 shadow-inner min-w-[95px] flex items-baseline justify-center gap-0.5">
+                <span className="text-3xl font-black text-slate-100 tracking-tight">{editRunningNumber || '-'}</span>
+                <span className="text-lg font-bold text-slate-400">/{docFyShort}</span>
              </div>
-             <div className="pt-1">
-                <h3 className="text-lg font-bold text-slate-100 leading-tight mb-1">แก้ไขข้อมูล</h3>
-                <div className="flex items-center gap-2 text-xs text-slate-400">
-                   <Clock size={12}/> {docItem.receivedAt?.toLocaleDateString('th-TH')} {docItem.receivedAt?.toLocaleTimeString('th-TH', {hour: '2-digit', minute:'2-digit'})}
+             <div>
+                <h3 className="text-xl font-bold text-slate-100 leading-tight mb-1">แก้ไขข้อมูลหนังสือ</h3>
+                <div className="flex items-center gap-2 text-sm text-slate-400">
+                   <Clock size={14}/> {docItem.receivedAt?.toLocaleDateString('th-TH')} เวลา {docItem.receivedAt?.toLocaleTimeString('th-TH', {hour: '2-digit', minute:'2-digit'})} น.
                 </div>
              </div>
           </div>
-          <button onClick={onClose} className="text-slate-500 hover:text-slate-200 p-2 rounded-full hover:bg-white/5 transition-all"><X size={20}/></button>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-100 p-2 rounded-full hover:bg-white/10 transition-all"><X size={22}/></button>
         </div>
 
-        <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar bg-[#0f172a]/20">
-           <div className={`flex items-center justify-between p-4 rounded-xl border border-white/[0.05] bg-white/[0.01]`}>
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">สถานะ</span>
-              <div className={`flex items-center gap-2 font-bold text-sm px-3 py-1.5 rounded-lg border border-white/5 ${statusConfig.color}`}>
-                 {statusConfig.icon && React.createElement(statusConfig.icon, { size: 16 })}
-                 {statusConfig.label}
+        <div className="p-6 sm:p-8 space-y-6 overflow-y-auto custom-scrollbar bg-[#0f172a]/20">
+           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="flex items-center justify-between p-4 rounded-xl border border-white/[0.08] bg-white/[0.02]">
+                <span className="text-sm font-bold text-slate-300">สถานะปัจจุบัน</span>
+                <div className={`flex items-center gap-2 font-bold text-sm px-3.5 py-1.5 rounded-xl ${statusConfig.color}`}>
+                   {statusConfig.icon && React.createElement(statusConfig.icon, { size: 16 })}
+                   {statusConfig.label}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5 ml-1 uppercase tracking-wider flex items-center gap-1.5">
+                  <Hash size={14}/> เลขรับ (ปีงบ {docFyShort})
+                </label>
+                <div className="flex items-center gap-2">
+                  <GlassInput
+                    type="number"
+                    min="1"
+                    value={editRunningNumber}
+                    onChange={(e) => setEditRunningNumber(e.target.value)}
+                    className="font-bold text-lg"
+                  />
+                  <span className="text-lg font-bold text-slate-400 shrink-0">/{docFyShort}</span>
+                </div>
               </div>
            </div>
 
            <div>
-              <label className="block text-xs font-bold text-slate-400 mb-2 ml-1 uppercase tracking-wider flex items-center gap-2"><FileText size={14}/> เรื่อง</label>
-              <GlassTextArea value={editSubject} onChange={(e) => setEditSubject(e.target.value)} className="min-h-[80px]" />
+              <label className="block text-sm font-bold text-slate-300 mb-2 ml-1 flex items-center gap-2"><FileText size={16}/> เรื่อง</label>
+              <GlassTextArea value={editSubject} onChange={(e) => setEditSubject(e.target.value)} className="min-h-[90px]" />
            </div>
 
            <div>
-              <label className="block text-xs font-bold text-slate-400 mb-2 ml-1 uppercase tracking-wider flex items-center gap-2"><Building2 size={14}/> หน่วยงาน</label>
+              <label className="block text-sm font-bold text-slate-300 mb-2 ml-1 flex items-center gap-2"><Building2 size={16}/> หน่วยงาน</label>
               <CustomSelect value={editDepartment} options={DEPARTMENTS} onChange={setEditDepartment} icon={Building2} />
            </div>
 
            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                <div>
-                  <label className="block text-xs font-bold text-slate-400 mb-2 ml-1 uppercase tracking-wider flex items-center gap-2"><StickyNote size={14}/> หมายเหตุ</label>
+                  <label className="block text-sm font-bold text-slate-300 mb-2 ml-1 flex items-center gap-2"><StickyNote size={16}/> หมายเหตุ</label>
                   <GlassTextArea value={editNote} onChange={(e) => setEditNote(e.target.value)} placeholder="-" className="min-h-[100px]" />
                </div>
                <div>
-                  <label className="block text-xs font-bold text-red-400 mb-2 ml-1 uppercase tracking-wider flex items-center gap-2"><AlertTriangle size={14}/> เหตุผลการคืน</label>
+                  <label className="block text-sm font-bold text-red-300 mb-2 ml-1 flex items-center gap-2"><AlertTriangle size={16}/> เหตุผลการคืนเรื่อง</label>
                   <GlassTextArea value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="-" className="min-h-[100px] border-red-500/20 bg-red-500/5 focus:border-red-500/40" />
                </div>
            </div>
         </div>
 
-        <div className="p-5 border-t border-white/[0.05] bg-slate-900/30 backdrop-blur-xl flex justify-end gap-3">
-           <button onClick={onClose} className="px-6 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all">ยกเลิก</button>
-           <button onClick={handleSave} disabled={saving} className="px-6 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-500 transition-all shadow-lg shadow-indigo-900/20 active:scale-95 flex items-center gap-2">
-              {saving ? "บันทึก..." : "บันทึก"}
+        <div className="p-5 border-t border-white/[0.08] bg-slate-900/40 backdrop-blur-xl flex justify-end gap-3">
+           <button onClick={onClose} className="px-6 py-2.5 rounded-xl text-sm font-bold text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all">ยกเลิก</button>
+           <button onClick={handleSave} disabled={saving} className="px-6 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 text-white hover:bg-indigo-500 transition-all shadow-lg shadow-indigo-900/20 active:scale-95 flex items-center gap-2">
+              {saving ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}
            </button>
         </div>
       </GlassCard>
@@ -473,7 +574,7 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
   );
 };
 
-// 🏠 Main Dashboard (No Login Required)
+// 🏠 Main Dashboard
 export default function App() {
   const [user, setUser] = useState(null);
   const [documents, setDocuments] = useState([]);
@@ -483,6 +584,9 @@ export default function App() {
   const [urgency, setUrgency] = useState('normal');
   const [receiverName, setReceiverName] = useState('');
   const [note, setNote] = useState('');
+  const [customNextNum, setCustomNextNum] = useState(''); // สำหรับให้ผู้ใช้พิมพ์เปลี่ยนเลขเริ่มต้นเองได้
+  const [isEditingNum, setIsEditingNum] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -500,12 +604,11 @@ export default function App() {
   const [scanSuccess, setScanSuccess] = useState(false);
   const [scanPreview, setScanPreview] = useState(null);
   const [pendingFile, setPendingFile] = useState(null);
-  const [mobileTab, setMobileTab] = useState('form'); // 'form' | 'list' สำหรับจอมือถือ
+  const [mobileTab, setMobileTab] = useState('form');
 
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
 
-  // เชื่อมต่อแบบ Anonymous อัตโนมัติ (ไม่ต้องล็อกอิน) และจำชื่อผู้รับล่าสุดไว้ให้เลย
   useEffect(() => {
     signInAnonymously(auth).catch(() => {});
     const unsubAuth = onAuthStateChanged(auth, (u) => setUser(u));
@@ -523,7 +626,7 @@ export default function App() {
     return () => unsubAuth();
   }, []);
 
-  // 🔥 Intelligent Data Fetching (Smart Mode)
+  // 🔥 โหลดข้อมูลเรียงตามเวลาล่าสุด (receivedAt desc) เพื่อให้เลขปีงบใหม่ 1/70 อยู่บนสุดเสมอ ไม่จมใต้เลข 2121 ของปี 69
   useEffect(() => {
     if (!db) return;
     setLoading(true);
@@ -544,8 +647,8 @@ export default function App() {
     } else {
       q = query(
         collection(db, 'director_submissions'), 
-        orderBy('runningNumber', 'desc'), 
-        limit(50)
+        orderBy('receivedAt', 'desc'), 
+        limit(80)
       );
     }
 
@@ -566,12 +669,20 @@ export default function App() {
     return () => unsubscribe();
   }, [filterDate]);
 
-  const getNextRunningNumber = () => {
-    if (documents.length === 0) return LAST_OLD_SYSTEM_NUMBER + 1;
-    return Math.max(...documents.map(d => d.runningNumber || 0), LAST_OLD_SYSTEM_NUMBER) + 1;
-  };
+  // 🔢 คำนวณเลขรับถัดไปเฉพาะในปีงบประมาณปัจจุบัน (เริ่มที่ 1/70 อัตโนมัติ หรือตามเลขที่แก้เอง)
+  const autoNextRunningNumber = useMemo(() => {
+    const currentFyDocs = documents.filter(d => getDocFiscalYear(d) === CURRENT_FISCAL_YEAR);
+    if (currentFyDocs.length === 0) return 1;
+    const maxInFy = Math.max(...currentFyDocs.map(d => Number(d.runningNumber) || 0));
+    return maxInFy + 1;
+  }, [documents]);
 
-  // 💾 บันทึก API Key และหากมีไฟล์ค้างอยู่ให้สแกนต่อทันที
+  const activeNextNumber = useMemo(() => {
+    const parsed = parseInt(customNextNum, 10);
+    if (!isNaN(parsed) && parsed > 0) return parsed;
+    return autoNextRunningNumber;
+  }, [customNextNum, autoNextRunningNumber]);
+
   const handleSaveApiKey = (newKey) => {
     setGeminiKey(newKey);
     localStorage.setItem('director_log_gemini_key', newKey);
@@ -632,7 +743,7 @@ export default function App() {
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
-    e.target.value = ''; // reset input so same file can be re-selected
+    e.target.value = '';
     if (!file) return;
     processDocumentImage(file);
   };
@@ -640,8 +751,8 @@ export default function App() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg(''); 
-    if (!subject.trim()) { setErrorMsg("⚠️ ระบุเรื่อง"); return; }
-    if (!receiverName.trim()) { setErrorMsg("⚠️ ระบุผู้รับ"); return; }
+    if (!subject.trim()) { setErrorMsg("⚠️ กรุณาระบุชื่อเรื่อง"); return; }
+    if (!receiverName.trim()) { setErrorMsg("⚠️ กรุณาระบุชื่อผู้รับ"); return; }
     
     setSubmitting(true);
     try {
@@ -650,14 +761,36 @@ export default function App() {
       setSavedReceivers(updatedRecs);
       localStorage.setItem('director_book_log_receivers', JSON.stringify(updatedRecs));
 
-      const nextNum = getNextRunningNumber();
+      const nextNum = activeNextNumber;
+      const displayNum = `${nextNum}/${CURRENT_FY_SHORT}`;
+
       await addDoc(collection(db, 'director_submissions'), {
-          runningNumber: nextNum, subject, department, urgency, receiverName: trimmedName, note, 
-          status: 'pending', receivedAt: serverTimestamp(), submittedBy: user?.uid || 'staff'
+          runningNumber: nextNum,
+          fiscalYear: CURRENT_FISCAL_YEAR,
+          displayNumber: displayNum,
+          subject: subject.trim(),
+          department,
+          urgency,
+          receiverName: trimmedName,
+          note: note.trim(), 
+          status: 'pending',
+          receivedAt: serverTimestamp(),
+          submittedBy: user?.uid || 'staff'
       });
-      setSubject(''); setUrgency('normal'); setNote(''); setScanPreview(null);
-      setShowSuccess(true); setTimeout(() => setShowSuccess(false), 3000);
-    } catch (err) { setErrorMsg("Error: " + err.message); } finally { setSubmitting(false); }
+
+      setSubject('');
+      setUrgency('normal');
+      setNote('');
+      setScanPreview(null);
+      setCustomNextNum('');
+      setIsEditingNum(false);
+      setShowSuccess(true);
+      setTimeout(() => setShowSuccess(false), 3000);
+    } catch (err) {
+      setErrorMsg("Error: " + err.message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleStatusToggle = async (docId, status) => {
@@ -675,23 +808,28 @@ export default function App() {
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
       <head><meta charset="UTF-8"></head><body><table>
       <thead><tr><th>เลขรับ</th><th>วันที่</th><th>เวลา</th><th>ความเร่งด่วน</th><th>เรื่อง</th><th>หน่วยงาน</th><th>ผู้รับ</th><th>หมายเหตุ</th><th>คืนเรื่อง</th><th>สถานะ</th></tr></thead>
-      <tbody>${filteredDocs.map(doc => `<tr><td>${doc.runningNumber||'-'}</td><td>${fmt(doc.receivedAt)}</td><td>${fmtT(doc.receivedAt)}</td><td>${URGENCY_LEVELS.find(l=>l.id===doc.urgency)?.label}</td><td>${doc.subject}</td><td>${doc.department}</td><td>${doc.receiverName}</td><td>${doc.note||''}</td><td>${doc.returnReason||''}</td><td>${STATUS_LEVELS[doc.status]?.label}</td></tr>`).join('')}</tbody>
+      <tbody>${filteredDocs.map(doc => `<tr><td>="${formatDocNumber(doc)}"</td><td>${fmt(doc.receivedAt)}</td><td>${fmtT(doc.receivedAt)}</td><td>${URGENCY_LEVELS.find(l=>l.id===doc.urgency)?.label}</td><td>${doc.subject}</td><td>${doc.department}</td><td>${doc.receiverName}</td><td>${doc.note||''}</td><td>${doc.returnReason||''}</td><td>${STATUS_LEVELS[doc.status]?.label}</td></tr>`).join('')}</tbody>
       </table></body></html>`;
     const blob = new Blob([table], { type: 'application/vnd.ms-excel' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `Log_${new Date().toLocaleDateString('th-TH').replace(/\//g, '-')}.xls`;
+    link.download = `ทะเบียนรับหนังสือเสนอผอ_${new Date().toLocaleDateString('th-TH').replace(/\//g, '-')}.xls`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
-  // 🔥 Optimized Filtering
+  // 🔥 ค้นหารองรับทั้งชื่อเรื่อง หน่วยงาน และเลขรับแบบ 1/70
   const filteredDocs = useMemo(() => {
     return documents.filter(d => {
       const term = filterTerm.toLowerCase();
-      const matchesTerm = (d.subject || '').toLowerCase().includes(term) || (d.department || '').toLowerCase().includes(term) || (d.runningNumber+'').includes(term);
+      const numStr = formatDocNumber(d).toLowerCase();
+      const matchesTerm =
+        (d.subject || '').toLowerCase().includes(term) ||
+        (d.department || '').toLowerCase().includes(term) ||
+        numStr.includes(term) ||
+        (d.runningNumber + '').includes(term);
       const matchesDepartment = filterDepartment === 'all' || d.department === filterDepartment;
       return matchesTerm && matchesDepartment && (filterStatus === 'all' || d.status === filterStatus);
     });
@@ -700,13 +838,12 @@ export default function App() {
   return (
     <>
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Sarabun:wght@300;400;500;600;700&family=Dancing+Script:wght@700&display=swap');
-        body { font-family: 'Sarabun', 'Inter', sans-serif; background-color: #0f172a; color: #cbd5e1; }
-        ::-webkit-scrollbar { width: 5px; height: 5px; } 
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700;800&family=Dancing+Script:wght@700&display=swap');
+        body { font-family: 'Sarabun', 'Inter', sans-serif; background-color: #0f172a; color: #e2e8f0; font-size: 16px; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; } 
         ::-webkit-scrollbar-track { background: #0f172a; } 
-        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 2px; } 
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; } 
         ::-webkit-scrollbar-thumb:hover { background: #475569; }
-        @media print { .no-print { display: none !important; } }
       `}</style>
       
       <MourningSash />
@@ -731,28 +868,30 @@ export default function App() {
       />
 
       <div className="h-screen flex flex-col bg-[#0f172a] overflow-hidden relative selection:bg-indigo-500/40 selection:text-white">
-        {/* Header */}
-        <header className="bg-[#1e293b]/70 backdrop-blur-xl border-b border-white/[0.05] h-16 flex items-center justify-between px-4 sm:px-6 z-30 shrink-0 shadow-lg no-print">
-          <div className="flex items-center gap-3 sm:gap-4">
-            <div className="bg-gradient-to-br from-indigo-600 to-indigo-700 p-2 rounded-xl shadow-lg shadow-indigo-500/20"><BookOpen size={18} className="text-white" /></div>
+        {/* Header (ขนาดตัวหนังสือใหญ่ ชัดเจน และเอาปุ่มพิมพ์ออกแล้ว) */}
+        <header className="bg-[#1e293b]/80 backdrop-blur-xl border-b border-white/[0.08] h-18 py-3 flex items-center justify-between px-4 sm:px-6 z-30 shrink-0 shadow-lg">
+          <div className="flex items-center gap-3.5 sm:gap-4">
+            <div className="bg-gradient-to-br from-indigo-600 to-indigo-700 p-2.5 rounded-xl shadow-lg shadow-indigo-500/20">
+              <BookOpen size={22} className="text-white" />
+            </div>
             <div>
-              <h1 className="text-sm font-bold text-slate-100 leading-none">ระบบรับหนังสือเสนอ ผอ.</h1>
-              <p className="text-[10px] text-slate-400 font-medium tracking-wide mt-0.5">ทัณฑสถานวัยหนุ่มกลาง</p>
+              <h1 className="text-base sm:text-xl font-extrabold text-slate-100 leading-tight">ระบบรับหนังสือเสนอ ผอ.</h1>
+              <p className="text-xs sm:text-sm text-slate-400 font-medium tracking-wide">ทัณฑสถานวัยหนุ่มกลาง • ปีงบประมาณ {CURRENT_FISCAL_YEAR}</p>
             </div>
           </div>
 
-          <div className="flex gap-2 sm:gap-3 items-center">
-            {/* Mobile Tab Switcher (ช่วยให้ถ่ายรูปจากมือถือแล้วสลับดูรายการได้สะดวก) */}
-            <div className="flex lg:hidden bg-slate-900/70 rounded-xl p-1 border border-white/5 text-[11px] font-bold">
+          <div className="flex gap-2.5 sm:gap-3 items-center">
+            {/* Mobile Tab Switcher */}
+            <div className="flex lg:hidden bg-slate-900/80 rounded-xl p-1 border border-white/10 text-xs font-bold">
               <button
                 onClick={() => setMobileTab('form')}
-                className={`px-3 py-1.5 rounded-lg transition-all ${mobileTab === 'form' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}
+                className={`px-3.5 py-2 rounded-lg transition-all ${mobileTab === 'form' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}
               >
                 ลงรับ
               </button>
               <button
                 onClick={() => setMobileTab('list')}
-                className={`px-3 py-1.5 rounded-lg transition-all ${mobileTab === 'list' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}
+                className={`px-3.5 py-2 rounded-lg transition-all ${mobileTab === 'list' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}
               >
                 รายการ ({filteredDocs.length})
               </button>
@@ -761,52 +900,99 @@ export default function App() {
             {/* ปุ่มตั้งค่า AI Key */}
             <button
               onClick={() => setIsApiModalOpen(true)}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-[10px] font-bold border transition-all ${geminiKey ? 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300 hover:bg-indigo-500/20' : 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'}`}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all ${geminiKey ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-200 hover:bg-indigo-500/25' : 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25'}`}
               title="ตั้งค่า Gemini API Key สำหรับสแกนหนังสือ"
             >
-              <KeyRound size={13} />
+              <KeyRound size={16} />
               <span className="hidden sm:inline">{geminiKey ? 'ตั้งค่า AI' : 'ใส่คีย์ AI'}</span>
             </button>
 
-            <div className="hidden sm:flex bg-slate-800/50 rounded-lg p-1 border border-white/5">
-               <button onClick={handleExportExcel} className="p-2 hover:bg-white/5 rounded-md transition-colors text-slate-400 hover:text-slate-200" title="Export Excel"><Download size={16}/></button>
-               <div className="w-px bg-white/5 mx-1 my-1"></div>
-               <button onClick={()=>window.print()} className="p-2 hover:bg-white/5 rounded-md transition-colors text-slate-400 hover:text-slate-200" title="Print"><Printer size={16}/></button>
-            </div>
+            {/* ปุ่ม Export Excel (เอาปุ่มพิมพ์ออกตามที่ขอ) */}
+            <button
+              onClick={handleExportExcel}
+              className="hidden sm:flex items-center gap-2 px-4 py-2 bg-slate-800/70 hover:bg-slate-700/80 rounded-xl border border-white/10 transition-colors text-slate-200 text-sm font-bold"
+              title="ดาวน์โหลดไฟล์ Excel"
+            >
+              <Download size={16}/>
+              <span>Excel</span>
+            </button>
           </div>
         </header>
 
         <div className="flex-1 flex overflow-hidden">
           {/* Left Panel: Form + AI Camera Scanner */}
-          <div className={`${mobileTab === 'form' ? 'flex' : 'hidden'} lg:flex w-full lg:w-[360px] lg:min-w-[360px] bg-[#111827] border-r border-white/[0.05] flex-col z-20 relative shadow-2xl no-print`}>
-             <div className="px-5 py-4 border-b border-white/[0.05] shrink-0 flex justify-between items-center bg-[#1e293b]/30">
-               <h2 className="font-bold text-slate-300 flex items-center gap-2 text-xs uppercase tracking-wider"><PenTool size={12} className="text-indigo-400"/> ลงรับใหม่</h2>
-               <button onClick={() => { setSubject("ขออนุมัติจัดซื้อวัสดุ"); setDepartment(DEPARTMENTS[0]); setReceiverName(receiverName || "นางสาวธุรการ"); }} className="text-[10px] bg-slate-800 border border-slate-700 text-slate-400 px-2 py-0.5 rounded hover:bg-slate-700 hover:text-slate-200 transition-all">Demo</button>
+          <div className={`${mobileTab === 'form' ? 'flex' : 'hidden'} lg:flex w-full lg:w-[400px] lg:min-w-[400px] bg-[#111827] border-r border-white/[0.08] flex-col z-20 relative shadow-2xl`}>
+             <div className="px-5 py-4 border-b border-white/[0.08] shrink-0 flex justify-between items-center bg-[#1e293b]/40">
+               <h2 className="font-bold text-slate-200 flex items-center gap-2 text-sm sm:text-base">
+                 <PenTool size={16} className="text-indigo-400"/> ลงรับหนังสือใหม่
+               </h2>
+               <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-300 border border-indigo-500/20">
+                 ปีงบ {CURRENT_FY_SHORT}
+               </span>
              </div>
 
              <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar">
-                {/* Next Number Card */}
-                <div className={`bg-gradient-to-br p-4 rounded-2xl border flex items-center justify-between px-6 relative overflow-hidden group shadow-lg transition-all ${filterDate ? 'from-slate-800 to-slate-900 border-white/5 opacity-50 grayscale' : 'from-[#1e293b] to-[#0f172a] border-white/5'}`}>
-                   <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/carbon-fibre.png')] opacity-[0.03]"></div>
+                {/* Next Number Card (.../70 + กดแก้ไขเลขเริ่มต้นได้) */}
+                <div className={`bg-gradient-to-br p-4 rounded-2xl border flex items-center justify-between px-5 relative overflow-hidden group shadow-lg transition-all ${filterDate ? 'from-slate-800 to-slate-900 border-white/5 opacity-50 grayscale' : 'from-[#1e293b] to-[#0f172a] border-white/10'}`}>
                    <div className="z-10">
-                     <span className="text-[9px] text-slate-400 font-bold uppercase tracking-[0.2em] block">{filterDate ? 'โหมดค้นหาประวัติ' : 'เลขรับถัดไป'}</span>
-                     <span className="text-[10px] text-slate-500">รันเลขอัตโนมัติ</span>
+                     <span className="text-xs text-slate-300 font-bold uppercase tracking-wider block">
+                       {filterDate ? 'โหมดค้นหาประวัติ' : 'เลขรับถัดไป'}
+                     </span>
+                     {!filterDate && (
+                       <button
+                         type="button"
+                         onClick={() => {
+                           setIsEditingNum(!isEditingNum);
+                           if (!isEditingNum && !customNextNum) setCustomNextNum(String(activeNextNumber));
+                         }}
+                         className="text-xs text-indigo-400 hover:text-indigo-300 underline mt-0.5 flex items-center gap-1 font-medium"
+                       >
+                         <Edit size={11} /> {isEditingNum ? 'ใช้เลขอัตโนมัติ' : 'เปลี่ยนเลขเริ่มต้น'}
+                       </button>
+                     )}
                    </div>
-                   <span className="text-4xl font-black text-slate-100 tracking-tighter z-10 drop-shadow-md">{filterDate ? '-' : getNextRunningNumber()}</span>
+
+                   {filterDate ? (
+                     <span className="text-3xl font-black text-slate-300 z-10">-</span>
+                   ) : isEditingNum ? (
+                     <div className="flex items-baseline gap-1 z-10">
+                       <input
+                         type="number"
+                         min="1"
+                         value={customNextNum}
+                         onChange={(e) => setCustomNextNum(e.target.value)}
+                         onBlur={() => { if (!customNextNum) setIsEditingNum(false); }}
+                         autoFocus
+                         className="w-24 px-2.5 py-1 text-right text-2xl font-black bg-slate-900 border border-indigo-500 rounded-xl text-white outline-none"
+                       />
+                       <span className="text-xl font-bold text-slate-400">/{CURRENT_FY_SHORT}</span>
+                     </div>
+                   ) : (
+                     <div
+                       onClick={() => { setIsEditingNum(true); setCustomNextNum(String(activeNextNumber)); }}
+                       className="flex items-baseline gap-0.5 z-10 cursor-pointer hover:opacity-85 transition-opacity"
+                       title="คลิกเพื่อกำหนดเลขรับเอง"
+                     >
+                       <span className="text-4xl font-black text-white tracking-tight drop-shadow-md">
+                         {activeNextNumber}
+                       </span>
+                       <span className="text-2xl font-bold text-indigo-300">/{CURRENT_FY_SHORT}</span>
+                     </div>
+                   )}
                 </div>
 
                 {/* 📸 AI Smart Scan Box */}
-                <div className={`rounded-2xl border p-3.5 transition-all ${filterDate ? 'opacity-40 pointer-events-none border-white/5 bg-slate-900/30' : 'border-indigo-500/30 bg-gradient-to-br from-indigo-950/40 via-slate-900/60 to-violet-950/30 shadow-lg shadow-indigo-950/20'}`}>
-                  <div className="flex items-center justify-between mb-2.5">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-200">
-                      <Sparkles size={14} className="text-indigo-400" />
+                <div className={`rounded-2xl border p-4 transition-all ${filterDate ? 'opacity-40 pointer-events-none border-white/5 bg-slate-900/30' : 'border-indigo-500/35 bg-gradient-to-br from-indigo-950/50 via-slate-900/70 to-violet-950/40 shadow-lg shadow-indigo-950/20'}`}>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2 text-sm font-bold text-indigo-200">
+                      <Sparkles size={16} className="text-indigo-400" />
                       <span>สแกนหน้าแรกด้วย AI</span>
                     </div>
                     {scanPreview && !scanning && (
                       <button
                         type="button"
                         onClick={() => setScanPreview(null)}
-                        className="text-[10px] text-slate-400 hover:text-slate-200"
+                        className="text-xs text-slate-400 hover:text-slate-200 font-medium"
                       >
                         ล้างรูป
                       </button>
@@ -814,104 +1000,139 @@ export default function App() {
                   </div>
 
                   {scanning ? (
-                    <div className="py-5 flex flex-col items-center justify-center gap-2 text-indigo-300 bg-slate-900/50 rounded-xl border border-indigo-500/20">
-                      <Loader2 size={22} className="animate-spin text-indigo-400" />
-                      <span className="text-xs font-bold">กำลังอ่านหัวข้อหนังสือ...</span>
-                      <span className="text-[10px] text-slate-400">กรุณารอสักครู่ (ประมาณ 2-3 วินาที)</span>
+                    <div className="py-5 flex flex-col items-center justify-center gap-2 text-indigo-200 bg-slate-900/60 rounded-xl border border-indigo-500/25">
+                      <Loader2 size={24} className="animate-spin text-indigo-400" />
+                      <span className="text-sm font-bold">กำลังอ่านหัวข้อหนังสือ...</span>
+                      <span className="text-xs text-slate-400">กรุณารอประมาณ 2-3 วินาที</span>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
                         onClick={() => cameraInputRef.current?.click()}
-                        className="flex items-center justify-center gap-2 py-3 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-bold shadow-md shadow-indigo-950/50 active:scale-[0.98] transition-all"
+                        className="flex items-center justify-center gap-2 py-3 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-sm font-bold shadow-md shadow-indigo-950/50 active:scale-[0.98] transition-all"
                       >
-                        <Camera size={16} />
+                        <Camera size={18} />
                         <span>ถ่ายรูปหนังสือ</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => galleryInputRef.current?.click()}
-                        className="flex items-center justify-center gap-2 py-3 px-3 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/10 text-slate-200 text-xs font-bold active:scale-[0.98] transition-all"
+                        className="flex items-center justify-center gap-2 py-3 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 border border-white/15 text-slate-100 text-sm font-bold active:scale-[0.98] transition-all"
                       >
-                        <ImagePlus size={16} className="text-indigo-300" />
+                        <ImagePlus size={18} className="text-indigo-300" />
                         <span>เลือกรูปภาพ</span>
                       </button>
                     </div>
                   )}
 
                   {scanSuccess && (
-                    <div className="mt-2.5 text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg py-1.5 px-2.5 flex items-center gap-1.5 font-medium">
-                      <CheckCircle size={13} className="shrink-0 text-emerald-400" />
+                    <div className="mt-3 text-xs sm:text-sm text-emerald-200 bg-emerald-500/15 border border-emerald-500/30 rounded-xl py-2 px-3 flex items-center gap-2 font-semibold">
+                      <CheckCircle size={16} className="shrink-0 text-emerald-400" />
                       <span>ดึงข้อมูลลงช่องเรียบร้อย! ตรวจสอบแล้วกดยืนยันได้เลย</span>
                     </div>
                   )}
 
                   {scanPreview && !scanning && (
-                    <div className="mt-2.5 flex items-center gap-2.5 bg-slate-900/60 p-2 rounded-xl border border-white/5">
-                      <img src={scanPreview} alt="ตัวอย่างที่สแกน" className="w-10 h-12 object-cover rounded-lg border border-white/10" />
+                    <div className="mt-3 flex items-center gap-3 bg-slate-900/70 p-2.5 rounded-xl border border-white/10">
+                      <img src={scanPreview} alt="ตัวอย่างที่สแกน" className="w-11 h-14 object-cover rounded-lg border border-white/15" />
                       <div className="flex-1 min-w-0">
-                        <p className="text-[10px] font-bold text-slate-300 truncate">สแกนจากภาพล่าสุดแล้ว</p>
-                        <p className="text-[9px] text-slate-500">สามารถกดถ่ายใหม่เพื่อสแกนฉบับถัดไป</p>
+                        <p className="text-xs font-bold text-slate-200 truncate">สแกนจากภาพล่าสุดแล้ว</p>
+                        <p className="text-xs text-slate-400">กดถ่ายใหม่ได้ทันทีสำหรับฉบับถัดไป</p>
                       </div>
                     </div>
                   )}
                 </div>
                 
-                {/* Inputs: Disabled when searching history */}
-                <div className={`space-y-3.5 ${filterDate ? 'opacity-50 pointer-events-none' : ''}`}>
+                {/* Inputs */}
+                <div className={`space-y-4 ${filterDate ? 'opacity-50 pointer-events-none' : ''}`}>
                    <div>
-                      <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider ml-1 mb-1.5 block">ความเร่งด่วน</label>
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {URGENCY_LEVELS.map(l=><button key={l.id} type="button" onClick={()=>setUrgency(l.id)} className={`text-[10px] py-2 rounded-xl font-medium border transition-all ${urgency===l.id?`${l.color} shadow-sm border-white/10 ring-1 ring-white/10`:'bg-[#1e293b]/40 text-slate-500 border-transparent hover:bg-slate-800 hover:text-slate-300'}`}>{l.label}</button>)}
+                      <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">ความเร่งด่วน</label>
+                      <div className="grid grid-cols-4 gap-2">
+                        {URGENCY_LEVELS.map(l=>(
+                          <button
+                            key={l.id}
+                            type="button"
+                            onClick={()=>setUrgency(l.id)}
+                            className={`text-xs sm:text-sm py-2.5 rounded-xl font-bold border transition-all ${urgency===l.id?`${l.color} shadow-sm border-white/20 ring-1 ring-white/15`:'bg-[#1e293b]/50 text-slate-400 border-white/5 hover:bg-slate-800 hover:text-slate-200'}`}
+                          >
+                            {l.label}
+                          </button>
+                        ))}
                       </div>
                    </div>
+
                    <div>
-                      <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider ml-1 mb-1 block">เรื่อง</label>
-                      <GlassTextArea value={subject} onChange={e=>setSubject(e.target.value)} placeholder="ระบุชื่อเรื่อง หรือกดถ่ายรูปด้านบน..." className="h-16" />
+                      <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">เรื่อง</label>
+                      <GlassTextArea value={subject} onChange={e=>setSubject(e.target.value)} placeholder="ระบุชื่อเรื่อง หรือกดถ่ายรูปด้านบน..." className="h-20" />
                    </div>
-                   <CustomSelect label="หน่วยงาน" value={department} options={DEPARTMENTS} onChange={setDepartment} icon={Building2} />
+
+                   <CustomSelect label="หน่วยงานเจ้าของเรื่อง" value={department} options={DEPARTMENTS} onChange={setDepartment} icon={Building2} />
+
                    <div>
-                      <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider ml-1 mb-1 block">ผู้รับ</label>
-                      <div className="relative group"><GlassInput value={receiverName} onChange={e=>setReceiverName(e.target.value)} placeholder="ระบุผู้รับ..." className="pl-9" /><User size={14} className="absolute left-3 top-3.5 text-slate-500 group-focus-within:text-slate-300 transition-colors"/></div>
-                      {savedReceivers.length>0 && <div className="flex flex-wrap gap-1.5 mt-2">{savedReceivers.map((n,i)=><span key={i} onClick={()=>setReceiverName(n)} className="text-[9px] bg-slate-800/50 border border-slate-700/50 px-2 py-0.5 rounded cursor-pointer text-slate-400 hover:text-slate-200 transition-all">{n}</span>)}</div>}
+                      <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">ผู้รับหนังสือ</label>
+                      <div className="relative group">
+                        <GlassInput value={receiverName} onChange={e=>setReceiverName(e.target.value)} placeholder="ระบุชื่อผู้รับ..." className="pl-10" />
+                        <User size={18} className="absolute left-3.5 top-3.5 text-slate-400 group-focus-within:text-slate-200 transition-colors"/>
+                      </div>
+                      {savedReceivers.length>0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                          {savedReceivers.map((n,i)=>(
+                            <span key={i} onClick={()=>setReceiverName(n)} className="text-xs bg-slate-800/70 border border-slate-700 px-2.5 py-1 rounded-lg cursor-pointer text-slate-300 hover:text-white hover:bg-slate-700 transition-all">
+                              {n}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                    </div>
-                   <div><label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider ml-1 mb-1 block">หมายเหตุ (เลขที่หนังสือ / อื่นๆ)</label><GlassTextArea value={note} onChange={e=>setNote(e.target.value)} placeholder="-" className="h-16" /></div>
+
+                   <div>
+                      <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">หมายเหตุ (เลขที่หนังสือ / อื่นๆ)</label>
+                      <GlassTextArea value={note} onChange={e=>setNote(e.target.value)} placeholder="-" className="h-20" />
+                   </div>
                 </div>
              </div>
 
-             <div className="p-4 border-t border-white/[0.05] bg-[#111827] shrink-0 z-10">
+             <div className="p-4 border-t border-white/[0.08] bg-[#111827] shrink-0 z-10">
                 {filterDate ? (
-                  <button onClick={() => setFilterDate('')} className="w-full py-3 rounded-xl text-slate-300 text-xs font-bold border border-white/10 hover:bg-white/5 transition-all flex justify-center items-center gap-2">
-                    <Eraser size={14}/> เคลียร์การค้นหาเพื่อลงรับใหม่
+                  <button onClick={() => setFilterDate('')} className="w-full py-3.5 rounded-xl text-slate-200 text-sm font-bold border border-white/15 hover:bg-white/5 transition-all flex justify-center items-center gap-2">
+                    <Eraser size={16}/> เคลียร์การค้นหาเพื่อลงรับใหม่
                   </button>
                 ) : (
-                  <button onClick={handleSubmit} disabled={submitting || scanning} className={`w-full py-3.5 rounded-xl text-white text-xs font-bold shadow-lg shadow-indigo-900/20 flex justify-center items-center gap-2 transition-all ${(submitting || scanning)?'bg-slate-800 text-slate-500 cursor-wait':'bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98]'}`}>
-                    {submitting ? "กำลังบันทึก..." : <><Save size={15}/> ยืนยันลงรับหนังสือ</>}
+                  <button onClick={handleSubmit} disabled={submitting || scanning} className={`w-full py-3.5 rounded-xl text-white text-base font-bold shadow-lg shadow-indigo-900/30 flex justify-center items-center gap-2 transition-all ${(submitting || scanning)?'bg-slate-800 text-slate-500 cursor-wait':'bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98]'}`}>
+                    {submitting ? "กำลังบันทึก..." : <><Save size={18}/> ยืนยันลงรับ ({activeNextNumber}/{CURRENT_FY_SHORT})</>}
                   </button>
                 )}
                 
-                {showSuccess && <div className="mt-2.5 text-[11px] text-center text-emerald-400 font-bold flex items-center justify-center gap-1 animate-in fade-in slide-in-from-bottom-1"><CheckCircle size={13}/> บันทึกเรียบร้อยแล้ว</div>}
-                {errorMsg && <div className="mt-2.5 text-[11px] text-center text-red-400 font-bold flex items-center justify-center gap-1 animate-in fade-in slide-in-from-bottom-1"><AlertCircle size={13} className="shrink-0"/> <span>{errorMsg}</span></div>}
+                {showSuccess && <div className="mt-2.5 text-sm text-center text-emerald-400 font-bold flex items-center justify-center gap-1.5 animate-in fade-in slide-in-from-bottom-1"><CheckCircle size={16}/> บันทึกเรียบร้อยแล้ว</div>}
+                {errorMsg && <div className="mt-2.5 text-sm text-center text-red-400 font-bold flex items-center justify-center gap-1.5 animate-in fade-in slide-in-from-bottom-1"><AlertCircle size={16} className="shrink-0"/> <span>{errorMsg}</span></div>}
              </div>
           </div>
 
           {/* Right Panel: List */}
           <div className={`${mobileTab === 'list' ? 'flex' : 'hidden'} lg:flex flex-1 flex-col bg-[#0f172a] overflow-hidden relative`}>
-             <div className="px-4 sm:px-6 py-4 border-b border-white/[0.05] flex gap-3 shrink-0 items-center overflow-x-auto sm:pr-16 bg-[#0f172a] no-print">
-                <div className="relative flex-1 min-w-[160px] group"><Search size={14} className="absolute left-3 top-3.5 text-slate-500 group-focus-within:text-slate-300 transition-colors"/><input className="w-full pl-9 pr-4 py-2.5 text-sm bg-slate-900/50 border border-slate-700/50 rounded-xl focus:border-indigo-500/50 focus:bg-slate-900 outline-none transition-all placeholder:text-slate-600 text-slate-200" placeholder="ค้นหาชื่อเรื่อง..." value={filterTerm} onChange={e=>setFilterTerm(e.target.value)}/></div>
+             <div className="px-4 sm:px-6 py-4 border-b border-white/[0.08] flex gap-3 shrink-0 items-center overflow-x-auto bg-[#0f172a]">
+                <div className="relative flex-1 min-w-[180px] group">
+                  <Search size={18} className="absolute left-3.5 top-3.5 text-slate-400 group-focus-within:text-slate-200 transition-colors"/>
+                  <input
+                    className="w-full pl-10 pr-4 py-3 text-base bg-slate-900/60 border border-slate-700/70 rounded-xl focus:border-indigo-500/60 focus:bg-slate-900 outline-none transition-all placeholder:text-slate-500 text-slate-100"
+                    placeholder="ค้นหาเลขรับ (เช่น 1/70) หรือชื่อเรื่อง..."
+                    value={filterTerm}
+                    onChange={e=>setFilterTerm(e.target.value)}
+                  />
+                </div>
                 {/* 📅 Date Picker */}
-                <div className="relative min-w-[130px] group">
+                <div className="relative min-w-[150px] group">
                    <div className={`absolute inset-0 bg-indigo-500/20 blur-md rounded-xl transition-opacity ${filterDate ? 'opacity-100' : 'opacity-0'}`}></div>
                    <input 
                       type="date" 
                       value={filterDate} 
                       onChange={(e) => setFilterDate(e.target.value)} 
-                      className={`relative w-full px-3 py-2.5 text-sm rounded-xl border focus:border-indigo-500/50 outline-none cursor-pointer transition-all [color-scheme:dark] ${filterDate ? 'bg-indigo-900/40 border-indigo-500 text-white' : 'bg-slate-900/50 border-slate-700/50 text-slate-200'}`} 
+                      className={`relative w-full px-3.5 py-3 text-base rounded-xl border focus:border-indigo-500/60 outline-none cursor-pointer transition-all [color-scheme:dark] ${filterDate ? 'bg-indigo-900/50 border-indigo-500 text-white' : 'bg-slate-900/60 border-slate-700/70 text-slate-200'}`} 
                    />
                 </div>
                 {/* Department Filter */}
-                <div className="w-40 shrink-0">
+                <div className="w-48 shrink-0">
                   <CustomSelect 
                     value={filterDepartment} 
                     options={[{value:'all',label:'ทุกส่วนงาน'}, ...DEPARTMENTS.map(d => ({value: d, label: d}))]} 
@@ -921,7 +1142,7 @@ export default function App() {
                   />
                 </div>
                 {/* Status Filter */}
-                <div className="w-36 shrink-0">
+                <div className="w-40 shrink-0">
                   <CustomSelect 
                     value={filterStatus} 
                     options={[{value:'all',label:'ทุกสถานะ'},{value:'pending',label:'รอเสนอ'},{value:'signed',label:'เซ็นแล้ว'},{value:'returned',label:'คืนเรื่อง'}]} 
@@ -932,8 +1153,18 @@ export default function App() {
                 </div>
              </div>
 
-             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 pb-24 custom-scrollbar">
-                {loading ? <div className="flex flex-col items-center justify-center py-32 text-slate-600 gap-4"><div className="w-6 h-6 border-2 border-slate-700 border-t-indigo-500 rounded-full animate-spin"></div></div> : filteredDocs.length===0 ? <div className="flex flex-col items-center justify-center py-32 text-slate-600 border-2 border-dashed border-slate-800 rounded-3xl m-4"><div className="bg-slate-800/50 p-4 rounded-full mb-3"><FileText size={20} className="text-slate-500"/></div><p className="text-xs">{filterDate ? `ไม่พบเอกสารของวันที่ ${new Date(filterDate).toLocaleDateString('th-TH')}` : 'ไม่พบเอกสาร'}</p></div> : 
+             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3.5 pb-24 custom-scrollbar">
+                {loading ? (
+                  <div className="flex flex-col items-center justify-center py-32 text-slate-400 gap-4">
+                    <div className="w-8 h-8 border-2 border-slate-700 border-t-indigo-500 rounded-full animate-spin"></div>
+                    <span className="text-sm">กำลังโหลดรายการหนังสือ...</span>
+                  </div>
+                ) : filteredDocs.length===0 ? (
+                  <div className="flex flex-col items-center justify-center py-32 text-slate-400 border-2 border-dashed border-slate-800 rounded-3xl m-4">
+                    <div className="bg-slate-800/60 p-4 rounded-full mb-3"><FileText size={26} className="text-slate-400"/></div>
+                    <p className="text-base font-medium">{filterDate ? `ไม่พบเอกสารของวันที่ ${new Date(filterDate).toLocaleDateString('th-TH')}` : 'ไม่พบเอกสาร'}</p>
+                  </div>
+                ) : (
                   filteredDocs.map(doc => (
                     <DocumentCard 
                       key={doc.id} 
@@ -943,19 +1174,19 @@ export default function App() {
                       handleDelete={handleDelete}
                     />
                   ))
-                }
+                )}
              </div>
           </div>
         </div>
 
         {/* Footer Credit */}
-        <div className="fixed bottom-3 right-6 z-[100] group select-none cursor-default no-print opacity-50 hover:opacity-100 transition-opacity hidden sm:block">
+        <div className="fixed bottom-3 right-6 z-[100] group select-none cursor-default opacity-50 hover:opacity-100 transition-opacity hidden sm:block">
            <div className="flex items-center gap-2">
-               <span className="relative flex h-1.5 w-1.5">
+               <span className="relative flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-500 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-indigo-500"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-indigo-500"></span>
                </span>
-               <span className="font-dancing text-slate-500 text-[10px] tracking-widest group-hover:text-indigo-400 transition-colors">Design By Dream APL</span>
+               <span className="font-dancing text-slate-400 text-xs tracking-widest group-hover:text-indigo-400 transition-colors">Design By Dream APL</span>
            </div>
         </div>
       </div>
