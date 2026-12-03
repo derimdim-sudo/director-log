@@ -708,8 +708,9 @@ export default function App() {
   const [scanning, setScanning] = useState(false);
   const [scanSuccess, setScanSuccess] = useState(false);
   const [scannedPages, setScannedPages] = useState([]); // [{ base64Data, mimeType, previewUrl }]
+  const [hasAnalyzedCurrentPages, setHasAnalyzedCurrentPages] = useState(false);
   const [scanMode, setScanMode] = useState('replace'); // 'replace' | 'append'
-  const [pendingAction, setPendingAction] = useState(null); // { files, append }
+  const [pendingScanTrigger, setPendingScanTrigger] = useState(false);
   const [mobileTab, setMobileTab] = useState('form');
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
@@ -793,22 +794,30 @@ export default function App() {
   const handleSaveApiKey = (newKey) => {
     setGeminiKey(newKey);
     localStorage.setItem('director_log_gemini_key', newKey);
-    if (newKey && pendingAction) {
-      const { files, append } = pendingAction;
-      setPendingAction(null);
-      processDocumentFiles(files, append, newKey);
+    if (newKey && pendingScanTrigger && scannedPages.length > 0) {
+      setPendingScanTrigger(false);
+      runGeminiOnPages(scannedPages, newKey);
     }
   };
 
-  // วิเคราะห์ชุดหน้าที่สแกนไว้ทั้งหมดด้วย Gemini AI
-  const runGeminiOnPages = async (pages, activeKey) => {
-    if (pages.length === 0) return;
+  // วิเคราะห์ชุดหน้าที่ถ่ายเก็บไว้ทั้งหมดในรอบเดียวเมื่อผู้ใช้กดปุ่มสแกน
+  const runGeminiOnPages = async (pages, keyOverride) => {
+    const targetPages = pages || scannedPages;
+    if (targetPages.length === 0) return;
+
+    const activeKey = keyOverride ?? geminiKey;
+    if (!activeKey) {
+      setPendingScanTrigger(true);
+      setIsApiModalOpen(true);
+      return;
+    }
+
     setErrorMsg('');
     setScanSuccess(false);
     setScanning(true);
 
     try {
-      const result = await analyzeDocumentWithGemini(activeKey, pages);
+      const result = await analyzeDocumentWithGemini(activeKey, targetPages);
 
       if (result.subject) {
         setSubject(result.subject.trim());
@@ -826,8 +835,9 @@ export default function App() {
         setNote(result.note.trim());
       }
 
+      setHasAnalyzedCurrentPages(true);
       setScanSuccess(true);
-      setTimeout(() => setScanSuccess(false), 4000);
+      setTimeout(() => setScanSuccess(false), 4500);
     } catch (err) {
       console.error(err);
       setErrorMsg("⚠️ สแกนไม่สำเร็จ: " + err.message);
@@ -839,42 +849,30 @@ export default function App() {
     }
   };
 
-  // 📷 ประมวลผลรูปถ่าย 1 หรือหลายหน้าพร้อมกัน
-  const processDocumentFiles = async (fileList, append = false, keyOverride) => {
+  // 📷 เก็บรูปถ่ายเข้าคิวแบบทันที (ไม่เรียก AI ทันที เพื่อให้กดถ่ายหน้า 2, 3 ต่อได้ไวไม่ต้องรอ)
+  const addDocumentFiles = async (fileList, append = false) => {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
-    const activeKey = keyOverride ?? geminiKey;
-    if (!activeKey) {
-      setPendingAction({ files, append });
-      setIsApiModalOpen(true);
-      return;
-    }
-
     setErrorMsg('');
     setScanSuccess(false);
-    setScanning(true);
+    setHasAnalyzedCurrentPages(false);
 
     try {
       const compressedNewPages = await Promise.all(
         files.map(f => compressImageToBase64(f, 1500, 0.8))
       );
-      const combinedPages = append ? [...scannedPages, ...compressedNewPages] : compressedNewPages;
-      setScannedPages(combinedPages);
-      await runGeminiOnPages(combinedPages, activeKey);
+      setScannedPages(prev => append ? [...prev, ...compressedNewPages] : compressedNewPages);
     } catch (err) {
       console.error(err);
       setErrorMsg("⚠️ อ่านไฟล์รูปไม่สำเร็จ: " + err.message);
-      setScanning(false);
     }
   };
 
-  const handleRemoveScannedPage = async (idxToRemove) => {
-    const remaining = scannedPages.filter((_, idx) => idx !== idxToRemove);
-    setScannedPages(remaining);
-    if (remaining.length > 0 && geminiKey) {
-      await runGeminiOnPages(remaining, geminiKey);
-    }
+  const handleRemoveScannedPage = (idxToRemove) => {
+    setScannedPages(prev => prev.filter((_, idx) => idx !== idxToRemove));
+    setHasAnalyzedCurrentPages(false);
+    setScanSuccess(false);
   };
 
   const triggerCamera = (mode = 'replace') => {
@@ -891,7 +889,7 @@ export default function App() {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (files.length === 0) return;
-    processDocumentFiles(files, scanMode === 'append');
+    addDocumentFiles(files, scanMode === 'append');
   };
 
   const handleSubmit = async (e) => {
@@ -928,6 +926,7 @@ export default function App() {
       setUrgency('normal');
       setNote('');
       setScannedPages([]);
+      setHasAnalyzedCurrentPages(false);
       setCustomNextNum('');
       setIsEditingNum(false);
       setShowSuccess(true);
@@ -994,7 +993,7 @@ export default function App() {
       
       <MourningSash />
       {detailDoc && <DetailModal docItem={detailDoc} onClose={() => setDetailDoc(null)} onSave={handleUpdateDoc} />}
-      <ApiKeyModal isOpen={isApiModalOpen} onClose={() => { setIsApiModalOpen(false); setPendingAction(null); }} apiKey={geminiKey} onSaveKey={handleSaveApiKey} />
+      <ApiKeyModal isOpen={isApiModalOpen} onClose={() => { setIsApiModalOpen(false); setPendingScanTrigger(false); }} apiKey={geminiKey} onSaveKey={handleSaveApiKey} />
 
       {/* Hidden File Inputs for Camera & Multi-Image Upload */}
       <input
@@ -1116,7 +1115,7 @@ export default function App() {
                    )}
                 </div>
 
-                {/* 📸 AI Smart Scan Box (รองรับถ่ายหลายหน้าต่อเนื่อง) */}
+                {/* 📸 AI Smart Scan Box (ถ่ายรัวๆ เก็บให้ครบทุกหน้าก่อน แล้วกดให้ AI อ่านทีเดียว) */}
                 <div className={`rounded-2xl border p-3.5 sm:p-4 transition-all ${filterDate ? 'opacity-40 pointer-events-none border-white/5 bg-slate-900/30' : 'border-indigo-500/35 bg-gradient-to-br from-indigo-950/50 via-slate-900/70 to-violet-950/40 shadow-lg shadow-indigo-950/20'}`}>
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2 text-sm font-bold text-indigo-200">
@@ -1126,10 +1125,10 @@ export default function App() {
                     {scannedPages.length > 0 && !scanning && (
                       <button
                         type="button"
-                        onClick={() => setScannedPages([])}
+                        onClick={() => { setScannedPages([]); setHasAnalyzedCurrentPages(false); setScanSuccess(false); }}
                         className="text-xs text-slate-400 hover:text-red-300 font-medium flex items-center gap-1 transition-colors"
                       >
-                        <RotateCcw size={12} /> เริ่มฉบับใหม่
+                        <RotateCcw size={12} /> ล้างรูปทั้งหมด
                       </button>
                     )}
                   </div>
@@ -1138,7 +1137,7 @@ export default function App() {
                     <div className="py-5 flex flex-col items-center justify-center gap-2 text-indigo-200 bg-slate-900/60 rounded-xl border border-indigo-500/25">
                       <Loader2 size={24} className="animate-spin text-indigo-400" />
                       <span className="text-sm font-bold">
-                        กำลังอ่านเนื้อหา {scannedPages.length > 1 ? `ทั้ง ${scannedPages.length} หน้า...` : 'หนังสือ...'}
+                        กำลังอ่านเนื้อหาทั้ง {scannedPages.length} หน้า...
                       </span>
                       <span className="text-xs text-slate-400">กรุณารอประมาณ 2-4 วินาที</span>
                     </div>
@@ -1162,28 +1161,8 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
-                      {/* ปุ่มถ่ายหน้าถัดไปเพิ่ม หรือ เลือกรูปเพิ่ม */}
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => triggerCamera('append')}
-                          className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-indigo-950/50 active:scale-[0.98] transition-all"
-                        >
-                          <Plus size={16} className="shrink-0" />
-                          <span>ถ่ายหน้า {scannedPages.length + 1} เพิ่ม</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => triggerGallery('append')}
-                          className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 border border-white/15 text-slate-100 text-xs sm:text-sm font-bold active:scale-[0.98] transition-all"
-                        >
-                          <ImagePlus size={16} className="text-indigo-300 shrink-0" />
-                          <span>เพิ่มรูปหน้าถัดไป</span>
-                        </button>
-                      </div>
-
-                      {/* แถบแสดงรูปตัวอย่างทุกหน้าที่สแกนไว้ */}
+                    <div className="space-y-3">
+                      {/* แถบแสดงรูปตัวอย่างทุกหน้าที่ถ่ายไว้ + ปุ่มกดถ่ายหน้าถัดไปต่อได้ทันทีไม่ต้องรอ */}
                       <div className="bg-slate-900/70 p-2.5 rounded-xl border border-white/10">
                         <div className="flex items-center gap-2.5 overflow-x-auto pb-1 pt-1 custom-scrollbar">
                           {scannedPages.map((pg, idx) => (
@@ -1191,9 +1170,9 @@ export default function App() {
                               <img
                                 src={pg.previewUrl}
                                 alt={`หน้า ${idx + 1}`}
-                                className="w-12 h-16 object-cover rounded-lg border border-indigo-400/30"
+                                className="w-14 h-18 object-cover rounded-lg border border-indigo-400/40"
                               />
-                              <span className="absolute bottom-0.5 left-0.5 right-0.5 bg-slate-950/80 text-[10px] text-center font-bold text-slate-200 rounded">
+                              <span className="absolute bottom-0.5 left-0.5 right-0.5 bg-slate-950/85 text-[10px] text-center font-bold text-slate-200 rounded">
                                 หน้า {idx + 1}
                               </span>
                               <button
@@ -1206,18 +1185,62 @@ export default function App() {
                               </button>
                             </div>
                           ))}
+
+                          {/* การ์ดปุ่ม + ถ่ายหน้าถัดไปวางต่อท้ายรูปเลย กดง่ายไวสุดๆ */}
+                          <button
+                            type="button"
+                            onClick={() => triggerCamera('append')}
+                            className="w-16 h-18 shrink-0 rounded-lg border-2 border-dashed border-indigo-400/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-200 flex flex-col items-center justify-center gap-1 active:scale-95 transition-all"
+                          >
+                            <Camera size={16} className="text-indigo-300" />
+                            <span className="text-[10px] font-bold leading-tight text-center">+ หน้า {scannedPages.length + 1}</span>
+                          </button>
                         </div>
-                        <p className="text-[11px] text-slate-400 mt-1.5">
-                          * รูปใช้สแกนชั่วคราวเท่านั้น จะถูกล้างออกทันทีเมื่อกดยืนยันลงรับ
-                        </p>
                       </div>
+
+                      {/* ปุ่มเพิ่มรูปเสริม + ปุ่มใหญ่สั่งให้ AI อ่านทีเดียว */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => triggerCamera('append')}
+                          className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-100 text-xs sm:text-sm font-bold active:scale-[0.98] transition-all"
+                        >
+                          <Camera size={16} className="text-indigo-300 shrink-0" />
+                          <span>ถ่ายหน้า {scannedPages.length + 1} เพิ่ม</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerGallery('append')}
+                          className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-100 text-xs sm:text-sm font-bold active:scale-[0.98] transition-all"
+                        >
+                          <ImagePlus size={16} className="text-indigo-300 shrink-0" />
+                          <span>เพิ่มจากอัลบั้ม</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => runGeminiOnPages(scannedPages)}
+                        className={`w-full py-3 px-4 rounded-xl text-sm sm:text-base font-extrabold flex items-center justify-center gap-2 shadow-lg active:scale-[0.98] transition-all ${
+                          hasAnalyzedCurrentPages
+                            ? 'bg-emerald-600/25 hover:bg-emerald-600/35 text-emerald-200 border border-emerald-500/40'
+                            : 'bg-gradient-to-r from-indigo-500 via-violet-600 to-fuchsia-600 hover:from-indigo-400 hover:to-fuchsia-500 text-white shadow-indigo-950/60'
+                        }`}
+                      >
+                        <Sparkles size={18} className="shrink-0" />
+                        <span>
+                          {hasAnalyzedCurrentPages
+                            ? `ให้ AI อ่านซ้ำอีกครั้ง (${scannedPages.length} หน้า)`
+                            : `✨ ให้ AI อ่านข้อมูล (${scannedPages.length} หน้า)`}
+                        </span>
+                      </button>
                     </div>
                   )}
 
                   {scanSuccess && (
                     <div className="mt-3 text-xs sm:text-sm text-emerald-200 bg-emerald-500/15 border border-emerald-500/30 rounded-xl py-2 px-3 flex items-center gap-2 font-semibold">
                       <CheckCircle size={16} className="shrink-0 text-emerald-400" />
-                      <span>อ่านครบ {scannedPages.length} หน้าแล้ว! ถ่ายหน้าถัดไปเพิ่ม หรือกดยืนยันได้เลย</span>
+                      <span>ดึงข้อมูลจากทั้ง {scannedPages.length} หน้าลงช่องเรียบร้อย!</span>
                     </div>
                   )}
                 </div>
