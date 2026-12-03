@@ -16,7 +16,7 @@ import {
   Filter, Download, X, StickyNote,
   ChevronDown, Check, Edit, 
   AlertTriangle, FileText, Eraser,
-  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash
+  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter
 } from 'lucide-react';
 
 // ------------------------------------------------------------------
@@ -175,16 +175,21 @@ const extractJsonObject = (rawText) => {
   return JSON.parse(cleaned);
 };
 
-const analyzeDocumentWithGemini = async (apiKey, base64Data, mimeType) => {
+const analyzeDocumentWithGemini = async (apiKey, pages) => {
   const cleanKey = apiKey.trim();
+  const pageCount = pages.length;
   const prompt = `คุณคือผู้ช่วยอ่านหนังสือราชการไทย (ของทัณฑสถานวัยหนุ่มกลาง / กรมราชทัณฑ์ หรือหนังสือจากหน่วยงานภายนอก)
-จงอ่านรูปภาพหน้าแรกของหนังสือราชการนี้ แล้วตอบกลับเป็น JSON เท่านั้น (ห้ามมีคำอธิบายอื่นปน) ตามโครงสร้างนี้:
+จงอ่านรูปภาพหนังสือราชการทั้งหมด ${pageCount} หน้านี้ (เรียงจากหน้าแรกไปหน้าสุดท้าย) แล้วตอบกลับเป็น JSON เท่านั้น (ห้ามมีคำอธิบายอื่นปน) ตามโครงสร้างนี้:
 {
-  "subject": "ข้อความในหัวข้อ 'เรื่อง' ของหนังสือ (เอาเฉพาะเนื้อหาชื่อเรื่องครบถ้วน ไม่ต้องย่อคำว่า ... และไม่ต้องมีคำว่า 'เรื่อง' นำหน้า)",
-  "department": "เลือก 1 ชื่อหน่วยงานเจ้าของเรื่องที่ตรงที่สุดจากรายการนี้เท่านั้น: ${JSON.stringify(DEPARTMENTS)} (ดูจากหัวข้อ 'ส่วนราชการ' หรือหน่วยงานที่ออกหนังสือ หากเป็นหน่วยงานนอกทัณฑสถานวัยหนุ่มกลาง ให้เลือก 'หน่วยงานภายนอก/อื่นๆ')",
+  "subject": "ข้อความในหัวข้อ 'เรื่อง' จากหน้าแรกของหนังสือ (เอาเฉพาะเนื้อหาชื่อเรื่องครบถ้วน ไม่ต้องย่อคำว่า ... และไม่ต้องมีคำว่า 'เรื่อง' นำหน้า)",
+  "department": "เลือก 1 ชื่อหน่วยงานเจ้าของเรื่องที่ตรงที่สุดจากรายการนี้เท่านั้น: ${JSON.stringify(DEPARTMENTS)} (ดูจากหัวข้อ 'ส่วนราชการ' ในหน้าแรก หากเป็นหน่วยงานนอกทัณฑสถานวัยหนุ่มกลาง ให้เลือก 'หน่วยงานภายนอก/อื่นๆ')",
   "urgency": "ระดับชั้นความเร็วของหนังสือ เลือก 1 ค่าจาก: 'normal' (ปกติ/ไม่ระบุ), 'urgent' (ด่วน), 'very_urgent' (ด่วนมาก), 'most_urgent' (ด่วนที่สุด)",
-  "note": "สรุปใจความสำคัญจากเนื้อหาในบันทึกข้อความแบบสั้นกระชับที่สุด (1 ประโยคสั้นๆ ไม่เกิน 80 ตัวอักษร) ว่าขออะไร/ทำอะไร/ยอดเงินเท่าไร/จำนวนเท่าไร หรือเพื่อโปรดพิจารณาอะไร เช่น 'ขออนุมัติซื้อแก๊สหุงต้ม 3 ถัง เป็นเงิน 1,350 บาท เพื่อฝึกวิชาชีพ' (ไม่ต้องใส่เลขที่หนังสือ ไม่ต้องเกริ่นนำยาว)"
+  "note": "อ่านเนื้อหาทุกหน้ารวมถึงย่อหน้าสุดท้าย (เช่น จึงเรียนมาเพื่อโปรดพิจารณา...) แล้วสรุปใจความสำคัญแบบสั้นกระชับที่สุด (1 ประโยคสั้นๆ ไม่เกิน 90 ตัวอักษร) ว่าขออะไร/ทำอะไร/ยอดเงินรวมเท่าไร/จำนวนเท่าไร เช่น 'ขออนุมัติซื้อแก๊สหุงต้ม 3 ถัง รวมเป็นเงิน 1,350 บาท เพื่อฝึกวิชาชีพ' (ไม่ต้องใส่เลขที่หนังสือ ไม่ต้องเกริ่นนำยาว)"
 }`;
+
+  const imageParts = pages.map(p => ({
+    inlineData: { mimeType: p.mimeType, data: p.base64Data }
+  }));
 
   const discovered = await getAvailableGeminiModels(cleanKey);
   const fallbackModels = ['gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
@@ -207,7 +212,7 @@ const analyzeDocumentWithGemini = async (apiKey, base64Data, mimeType) => {
             contents: [{
               parts: [
                 { text: prompt },
-                { inlineData: { mimeType: mimeType, data: base64Data } }
+                ...imageParts
               ]
             }],
             generationConfig: {
@@ -436,7 +441,7 @@ const ApiKeyModal = ({ isOpen, onClose, apiKey, onSaveKey }) => {
   );
 };
 
-// 🔥 Document Card (ตัวหนังสือใหญ่ ชัดเจน เลขรับแบบ .../70)
+// 🔥 Document Card (Responsive: ไม่เบียดบนจอมือถือ และวางแนวนอนเต็มตาบนจอคอม)
 const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handleDelete }) => {
   const statusConfig = STATUS_LEVELS[doc.status] || STATUS_LEVELS['pending'];
   const urgencyStyle = URGENCY_LEVELS.find(u => u.id === doc.urgency);
@@ -454,17 +459,35 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handle
   const [mainNum, fyPart] = docNumText.includes('/') ? docNumText.split('/') : [docNumText, ''];
 
   return (
-    <div className="group relative bg-[#1e293b]/40 hover:bg-[#1e293b]/70 rounded-2xl border border-white/[0.07] p-4 sm:p-5 transition-all duration-200 hover:border-indigo-500/30 hover:shadow-lg flex gap-4 sm:gap-5">
+    <div className="group relative bg-[#1e293b]/45 hover:bg-[#1e293b]/75 rounded-2xl border border-white/[0.08] p-4 sm:p-5 transition-all duration-200 hover:border-indigo-500/30 hover:shadow-lg flex flex-col sm:flex-row gap-3.5 sm:gap-5">
       <div className={`absolute left-0 top-3 bottom-3 w-1 rounded-r-full ${urgencyStyle?.color.split(' ')[0].replace('/40','').replace('/15','') || 'bg-slate-600'}`}></div>
+
+      {/* แถวบนเฉพาะจอมือถือ: เลขรับ + ความเร่งด่วน + สถานะ อยู่ในบรรทัดเดียวกัน ไม่เบียดเนื้อหา */}
+      <div className="flex sm:hidden items-center justify-between gap-2 pl-1">
+        <div className="flex items-center gap-2.5">
+          <div className="flex items-baseline gap-0.5 px-3 py-1 bg-slate-900/80 rounded-xl border border-white/10">
+            <span className={`text-xl font-extrabold ${statusConfig.titleColor} leading-none`}>{mainNum}</span>
+            {fyPart && <span className="text-xs font-bold text-slate-400 leading-none">/{fyPart}</span>}
+          </div>
+          {getUrgencyBadge()}
+        </div>
+        <button
+          type="button"
+          onClick={() => handleStatusToggle(doc.id, doc.status)}
+          className={`active:scale-95 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap ${statusConfig.color}`}
+        >
+          {statusConfig.icon && React.createElement(statusConfig.icon, { size: 14 })} {statusConfig.label}
+        </button>
+      </div>
       
-      {/* กล่องเลขรับ .../70 */}
-      <div className="flex flex-col items-center justify-center min-w-[74px] sm:min-w-[88px] px-2 py-2 bg-slate-900/60 rounded-xl border border-white/5 shrink-0">
+      {/* กล่องเลขรับ .../70 (สำหรับจอแท็บเล็ตและคอม) */}
+      <div className="hidden sm:flex flex-col items-center justify-center min-w-[88px] px-2.5 py-2 bg-slate-900/60 rounded-xl border border-white/5 shrink-0">
           <div className="flex items-baseline gap-0.5">
-            <span className={`text-2xl sm:text-3xl font-extrabold ${statusConfig.titleColor} tracking-tight leading-none`}>
+            <span className={`text-3xl font-extrabold ${statusConfig.titleColor} tracking-tight leading-none`}>
               {mainNum}
             </span>
             {fyPart && (
-              <span className="text-sm sm:text-base font-bold text-slate-400 leading-none">
+              <span className="text-base font-bold text-slate-400 leading-none">
                 /{fyPart}
               </span>
             )}
@@ -473,17 +496,17 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handle
       </div>
 
       {/* รายละเอียดเรื่อง */}
-      <div className="flex-1 min-w-0 py-0.5">
-          <div className="flex items-center gap-2.5 mb-2 flex-wrap">
+      <div className="flex-1 min-w-0 py-0.5 pl-1 sm:pl-0">
+          <div className="hidden sm:flex items-center gap-2.5 mb-2 flex-wrap">
             {getUrgencyBadge()}
-            <span className="text-xs sm:text-sm font-medium text-slate-400 flex items-center gap-1.5">
+            <span className="text-sm font-medium text-slate-400 flex items-center gap-1.5">
               <Clock size={14} className="text-slate-500" /> {formatDate(doc.receivedAt)} • {formatTime(doc.receivedAt)} น.
             </span>
           </div>
 
           <h3
             onClick={() => setDetailDoc(doc)}
-            className={`text-base sm:text-lg font-bold mb-2 leading-snug cursor-pointer hover:text-white transition-colors line-clamp-2 ${statusConfig.titleColor}`}
+            className={`text-base sm:text-lg font-bold mb-2 leading-snug cursor-pointer hover:text-white transition-colors line-clamp-3 sm:line-clamp-2 ${statusConfig.titleColor}`}
           >
             {doc.subject}
           </h3>
@@ -495,33 +518,48 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handle
             <span className="flex items-center gap-1.5 text-slate-400">
               <User size={14} className="text-slate-500 shrink-0"/> รับโดย <span className="text-slate-200 font-medium">{doc.receiverName}</span>
             </span>
+            <span className="flex sm:hidden items-center gap-1 text-slate-400">
+              <Clock size={13} className="text-slate-500 shrink-0" /> {formatDate(doc.receivedAt)} {formatTime(doc.receivedAt)} น.
+            </span>
           </div>
 
           {(doc.note || doc.returnReason) && (
-            <div className="mt-2.5 flex flex-wrap gap-2">
+            <div className="mt-2.5 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 sm:gap-2">
               {doc.note && (
-                <span className="text-xs sm:text-sm px-2.5 py-1 bg-slate-800/80 rounded-lg text-slate-300 border border-slate-700/70 max-w-full truncate">
+                <span className="text-xs sm:text-sm px-2.5 py-1.5 bg-slate-800/80 rounded-lg text-slate-200 border border-slate-700/70 break-words leading-relaxed">
                   📌 {doc.note}
                 </span>
               )}
               {doc.returnReason && (
-                <span className="text-xs sm:text-sm px-2.5 py-1 bg-red-900/25 rounded-lg text-red-200 border border-red-500/30 max-w-full truncate">
+                <span className="text-xs sm:text-sm px-2.5 py-1.5 bg-red-900/25 rounded-lg text-red-200 border border-red-500/30 break-words leading-relaxed">
                   ⚠️ คืนเรื่อง: {doc.returnReason}
                 </span>
               )}
             </div>
           )}
+
+          {/* แถวล่างเฉพาะจอมือถือ: ปุ่มแก้ไข & ลบ แยกชัดเจนกดง่าย */}
+          <div className="flex sm:hidden items-center justify-end gap-2 mt-3 pt-2.5 border-t border-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setDetailDoc(doc)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-300 bg-slate-800/70 hover:bg-slate-700 rounded-lg border border-white/5"
+            >
+              <Edit size={14}/> แก้ไข
+            </button>
+            <DeleteButton onDelete={() => handleDelete(doc.id)}/>
+          </div>
       </div>
 
-      {/* ปุ่มสถานะ & จัดการ */}
-      <div className="flex flex-col justify-between items-end pl-3 sm:pl-4 border-l border-white/[0.06] shrink-0">
+      {/* ปุ่มสถานะ & จัดการ (เฉพาะจอแท็บเล็ตและคอม) */}
+      <div className="hidden sm:flex flex-col justify-between items-end pl-4 border-l border-white/[0.06] shrink-0">
           <div
             onClick={() => handleStatusToggle(doc.id, doc.status)}
-            className={`cursor-pointer transform transition-transform hover:scale-105 active:scale-95 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 whitespace-nowrap ${statusConfig.color}`}
+            className={`cursor-pointer transform transition-transform hover:scale-105 active:scale-95 px-3.5 py-1.5 rounded-xl text-sm font-bold flex items-center gap-1.5 whitespace-nowrap ${statusConfig.color}`}
           >
             {statusConfig.icon && React.createElement(statusConfig.icon, { size: 15 })} {statusConfig.label}
           </div>
-          <div className="flex gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity mt-2">
+          <div className="flex gap-1 opacity-80 group-hover:opacity-100 transition-opacity mt-2">
             <button onClick={() => setDetailDoc(doc)} className="p-2 text-slate-400 hover:text-slate-100 hover:bg-white/10 rounded-lg transition-colors" title="แก้ไขรายละเอียด">
               <Edit size={17}/>
             </button>
@@ -664,14 +702,16 @@ export default function App() {
   const [filterDepartment, setFilterDepartment] = useState('all'); 
   const [detailDoc, setDetailDoc] = useState(null);
 
-  // 🤖 AI Camera / OCR States
+  // 🤖 AI Camera / OCR States (รองรับสแกนหลายหน้าต่อเนื่อง)
   const [geminiKey, setGeminiKey] = useState(() => import.meta.env.VITE_GEMINI_API_KEY || localStorage.getItem('director_log_gemini_key') || '');
   const [isApiModalOpen, setIsApiModalOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanSuccess, setScanSuccess] = useState(false);
-  const [scanPreview, setScanPreview] = useState(null);
-  const [pendingFile, setPendingFile] = useState(null);
+  const [scannedPages, setScannedPages] = useState([]); // [{ base64Data, mimeType, previewUrl }]
+  const [scanMode, setScanMode] = useState('replace'); // 'replace' | 'append'
+  const [pendingAction, setPendingAction] = useState(null); // { files, append }
   const [mobileTab, setMobileTab] = useState('form');
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
@@ -753,31 +793,22 @@ export default function App() {
   const handleSaveApiKey = (newKey) => {
     setGeminiKey(newKey);
     localStorage.setItem('director_log_gemini_key', newKey);
-    if (newKey && pendingFile) {
-      const fileToProcess = pendingFile;
-      setPendingFile(null);
-      processDocumentImage(fileToProcess, newKey);
+    if (newKey && pendingAction) {
+      const { files, append } = pendingAction;
+      setPendingAction(null);
+      processDocumentFiles(files, append, newKey);
     }
   };
 
-  // 📷 ประมวลผลรูปถ่ายด้วย Gemini AI
-  const processDocumentImage = async (file, keyOverride) => {
-    const activeKey = keyOverride ?? geminiKey;
-    if (!activeKey) {
-      setPendingFile(file);
-      setIsApiModalOpen(true);
-      return;
-    }
-
+  // วิเคราะห์ชุดหน้าที่สแกนไว้ทั้งหมดด้วย Gemini AI
+  const runGeminiOnPages = async (pages, activeKey) => {
+    if (pages.length === 0) return;
     setErrorMsg('');
     setScanSuccess(false);
     setScanning(true);
 
     try {
-      const { base64Data, mimeType, previewUrl } = await compressImageToBase64(file);
-      setScanPreview(previewUrl);
-
-      const result = await analyzeDocumentWithGemini(activeKey, base64Data, mimeType);
+      const result = await analyzeDocumentWithGemini(activeKey, pages);
 
       if (result.subject) {
         setSubject(result.subject.trim());
@@ -791,7 +822,7 @@ export default function App() {
       if (result.urgency && URGENCY_LEVELS.some(u => u.id === result.urgency)) {
         setUrgency(result.urgency);
       }
-      if (typeof result.note === 'string' && result.note.trim()) {
+      if (typeof result.note === 'string') {
         setNote(result.note.trim());
       }
 
@@ -808,11 +839,59 @@ export default function App() {
     }
   };
 
+  // 📷 ประมวลผลรูปถ่าย 1 หรือหลายหน้าพร้อมกัน
+  const processDocumentFiles = async (fileList, append = false, keyOverride) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    const activeKey = keyOverride ?? geminiKey;
+    if (!activeKey) {
+      setPendingAction({ files, append });
+      setIsApiModalOpen(true);
+      return;
+    }
+
+    setErrorMsg('');
+    setScanSuccess(false);
+    setScanning(true);
+
+    try {
+      const compressedNewPages = await Promise.all(
+        files.map(f => compressImageToBase64(f, 1500, 0.8))
+      );
+      const combinedPages = append ? [...scannedPages, ...compressedNewPages] : compressedNewPages;
+      setScannedPages(combinedPages);
+      await runGeminiOnPages(combinedPages, activeKey);
+    } catch (err) {
+      console.error(err);
+      setErrorMsg("⚠️ อ่านไฟล์รูปไม่สำเร็จ: " + err.message);
+      setScanning(false);
+    }
+  };
+
+  const handleRemoveScannedPage = async (idxToRemove) => {
+    const remaining = scannedPages.filter((_, idx) => idx !== idxToRemove);
+    setScannedPages(remaining);
+    if (remaining.length > 0 && geminiKey) {
+      await runGeminiOnPages(remaining, geminiKey);
+    }
+  };
+
+  const triggerCamera = (mode = 'replace') => {
+    setScanMode(mode);
+    cameraInputRef.current?.click();
+  };
+
+  const triggerGallery = (mode = 'replace') => {
+    setScanMode(mode);
+    galleryInputRef.current?.click();
+  };
+
   const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file) return;
-    processDocumentImage(file);
+    if (files.length === 0) return;
+    processDocumentFiles(files, scanMode === 'append');
   };
 
   const handleSubmit = async (e) => {
@@ -848,7 +927,7 @@ export default function App() {
       setSubject('');
       setUrgency('normal');
       setNote('');
-      setScanPreview(null);
+      setScannedPages([]);
       setCustomNextNum('');
       setIsEditingNum(false);
       setShowSuccess(true);
@@ -915,9 +994,9 @@ export default function App() {
       
       <MourningSash />
       {detailDoc && <DetailModal docItem={detailDoc} onClose={() => setDetailDoc(null)} onSave={handleUpdateDoc} />}
-      <ApiKeyModal isOpen={isApiModalOpen} onClose={() => { setIsApiModalOpen(false); setPendingFile(null); }} apiKey={geminiKey} onSaveKey={handleSaveApiKey} />
+      <ApiKeyModal isOpen={isApiModalOpen} onClose={() => { setIsApiModalOpen(false); setPendingAction(null); }} apiKey={geminiKey} onSaveKey={handleSaveApiKey} />
 
-      {/* Hidden File Inputs for Camera & Image Upload */}
+      {/* Hidden File Inputs for Camera & Multi-Image Upload */}
       <input
         ref={cameraInputRef}
         type="file"
@@ -930,66 +1009,55 @@ export default function App() {
         ref={galleryInputRef}
         type="file"
         accept="image/*"
+        multiple
         onChange={handleFileChange}
         className="hidden"
       />
 
-      <div className="h-screen flex flex-col bg-[#0f172a] overflow-hidden relative selection:bg-indigo-500/40 selection:text-white">
-        {/* Header (ขนาดตัวหนังสือใหญ่ ชัดเจน และเอาปุ่มพิมพ์ออกแล้ว) */}
-        <header className="bg-[#1e293b]/80 backdrop-blur-xl border-b border-white/[0.08] h-18 py-3 flex items-center justify-between px-4 sm:px-6 z-30 shrink-0 shadow-lg">
-          <div className="flex items-center gap-3.5 sm:gap-4">
-            <div className="bg-gradient-to-br from-indigo-600 to-indigo-700 p-2.5 rounded-xl shadow-lg shadow-indigo-500/20">
-              <BookOpen size={22} className="text-white" />
+      <div className="h-[100dvh] flex flex-col bg-[#0f172a] overflow-hidden relative selection:bg-indigo-500/40 selection:text-white">
+        {/* Header (จัดระเบียบใหม่ ไม่เบียดตกบรรทัดบนมือถือ และเต็มตาบนจอคอม) */}
+        <header className="bg-[#1e293b]/85 backdrop-blur-xl border-b border-white/[0.08] py-2.5 sm:py-3.5 flex items-center justify-between px-4 sm:px-6 z-30 shrink-0 shadow-lg">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+            <div className="bg-gradient-to-br from-indigo-600 to-indigo-700 p-2 sm:p-2.5 rounded-xl shadow-lg shadow-indigo-500/20 shrink-0">
+              <BookOpen size={20} className="text-white sm:w-[22px] sm:h-[22px]" />
             </div>
-            <div>
-              <h1 className="text-base sm:text-xl font-extrabold text-slate-100 leading-tight">ระบบรับหนังสือเสนอ ผอ.</h1>
-              <p className="text-xs sm:text-sm text-slate-400 font-medium tracking-wide">ทัณฑสถานวัยหนุ่มกลาง • ปีงบประมาณ {CURRENT_FISCAL_YEAR}</p>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-xl font-extrabold text-slate-100 leading-tight truncate">
+                ระบบรับหนังสือเสนอ ผอ.
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-400 font-medium tracking-wide truncate">
+                ทัณฑสถานวัยหนุ่มกลาง • ปีงบ {CURRENT_FISCAL_YEAR}
+              </p>
             </div>
           </div>
 
-          <div className="flex gap-2.5 sm:gap-3 items-center">
-            {/* Mobile Tab Switcher */}
-            <div className="flex lg:hidden bg-slate-900/80 rounded-xl p-1 border border-white/10 text-xs font-bold">
-              <button
-                onClick={() => setMobileTab('form')}
-                className={`px-3.5 py-2 rounded-lg transition-all ${mobileTab === 'form' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}
-              >
-                ลงรับ
-              </button>
-              <button
-                onClick={() => setMobileTab('list')}
-                className={`px-3.5 py-2 rounded-lg transition-all ${mobileTab === 'list' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}
-              >
-                รายการ ({filteredDocs.length})
-              </button>
-            </div>
-
+          <div className="flex gap-2 sm:gap-3 items-center shrink-0">
             {/* ปุ่มตั้งค่า AI Key */}
             <button
               onClick={() => setIsApiModalOpen(true)}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all ${geminiKey ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-200 hover:bg-indigo-500/25' : 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25'}`}
+              className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all ${geminiKey ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-200 hover:bg-indigo-500/25' : 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25'}`}
               title="ตั้งค่า Gemini API Key สำหรับสแกนหนังสือ"
             >
               <KeyRound size={16} />
-              <span className="hidden sm:inline">{geminiKey ? 'ตั้งค่า AI' : 'ใส่คีย์ AI'}</span>
+              <span>{geminiKey ? 'AI พร้อมใช้' : 'ใส่คีย์ AI'}</span>
             </button>
 
-            {/* ปุ่ม Export Excel (เอาปุ่มพิมพ์ออกตามที่ขอ) */}
+            {/* ปุ่ม Export Excel */}
             <button
               onClick={handleExportExcel}
-              className="hidden sm:flex items-center gap-2 px-4 py-2 bg-slate-800/70 hover:bg-slate-700/80 rounded-xl border border-white/10 transition-colors text-slate-200 text-sm font-bold"
+              className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 bg-slate-800/70 hover:bg-slate-700/80 rounded-xl border border-white/10 transition-colors text-slate-200 text-xs sm:text-sm font-bold"
               title="ดาวน์โหลดไฟล์ Excel"
             >
               <Download size={16}/>
-              <span>Excel</span>
+              <span className="hidden sm:inline">Excel</span>
             </button>
           </div>
         </header>
 
-        <div className="flex-1 flex overflow-hidden">
-          {/* Left Panel: Form + AI Camera Scanner */}
-          <div className={`${mobileTab === 'form' ? 'flex' : 'hidden'} lg:flex w-full lg:w-[400px] lg:min-w-[400px] bg-[#111827] border-r border-white/[0.08] flex-col z-20 relative shadow-2xl`}>
-             <div className="px-5 py-4 border-b border-white/[0.08] shrink-0 flex justify-between items-center bg-[#1e293b]/40">
+        <div className="flex-1 flex overflow-hidden min-h-0">
+          {/* Left Panel: Form + AI Camera Scanner (เต็มจอบนมือถือ / แถบซ้ายบนจอคอม) */}
+          <div className={`${mobileTab === 'form' ? 'flex' : 'hidden'} lg:flex w-full lg:w-[410px] lg:min-w-[410px] bg-[#111827] lg:border-r border-white/[0.08] flex-col z-20 relative shadow-2xl min-h-0`}>
+             <div className="px-4 sm:px-5 py-3.5 border-b border-white/[0.08] shrink-0 flex justify-between items-center bg-[#1e293b]/40">
                <h2 className="font-bold text-slate-200 flex items-center gap-2 text-sm sm:text-base">
                  <PenTool size={16} className="text-indigo-400"/> ลงรับหนังสือใหม่
                </h2>
@@ -998,7 +1066,7 @@ export default function App() {
                </span>
              </div>
 
-             <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar">
+             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar min-h-0">
                 {/* Next Number Card (.../70 + กดแก้ไขเลขเริ่มต้นได้) */}
                 <div className={`bg-gradient-to-br p-4 rounded-2xl border flex items-center justify-between px-5 relative overflow-hidden group shadow-lg transition-all ${filterDate ? 'from-slate-800 to-slate-900 border-white/5 opacity-50 grayscale' : 'from-[#1e293b] to-[#0f172a] border-white/10'}`}>
                    <div className="z-10">
@@ -1048,20 +1116,20 @@ export default function App() {
                    )}
                 </div>
 
-                {/* 📸 AI Smart Scan Box */}
-                <div className={`rounded-2xl border p-4 transition-all ${filterDate ? 'opacity-40 pointer-events-none border-white/5 bg-slate-900/30' : 'border-indigo-500/35 bg-gradient-to-br from-indigo-950/50 via-slate-900/70 to-violet-950/40 shadow-lg shadow-indigo-950/20'}`}>
+                {/* 📸 AI Smart Scan Box (รองรับถ่ายหลายหน้าต่อเนื่อง) */}
+                <div className={`rounded-2xl border p-3.5 sm:p-4 transition-all ${filterDate ? 'opacity-40 pointer-events-none border-white/5 bg-slate-900/30' : 'border-indigo-500/35 bg-gradient-to-br from-indigo-950/50 via-slate-900/70 to-violet-950/40 shadow-lg shadow-indigo-950/20'}`}>
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2 text-sm font-bold text-indigo-200">
-                      <Sparkles size={16} className="text-indigo-400" />
-                      <span>สแกนหน้าแรกด้วย AI</span>
+                      <Sparkles size={16} className="text-indigo-400 shrink-0" />
+                      <span>สแกนหนังสือด้วย AI {scannedPages.length > 0 ? `(${scannedPages.length} หน้า)` : ''}</span>
                     </div>
-                    {scanPreview && !scanning && (
+                    {scannedPages.length > 0 && !scanning && (
                       <button
                         type="button"
-                        onClick={() => setScanPreview(null)}
-                        className="text-xs text-slate-400 hover:text-slate-200 font-medium"
+                        onClick={() => setScannedPages([])}
+                        className="text-xs text-slate-400 hover:text-red-300 font-medium flex items-center gap-1 transition-colors"
                       >
-                        ล้างรูป
+                        <RotateCcw size={12} /> เริ่มฉบับใหม่
                       </button>
                     )}
                   </div>
@@ -1069,53 +1137,96 @@ export default function App() {
                   {scanning ? (
                     <div className="py-5 flex flex-col items-center justify-center gap-2 text-indigo-200 bg-slate-900/60 rounded-xl border border-indigo-500/25">
                       <Loader2 size={24} className="animate-spin text-indigo-400" />
-                      <span className="text-sm font-bold">กำลังอ่านหัวข้อหนังสือ...</span>
-                      <span className="text-xs text-slate-400">กรุณารอประมาณ 2-3 วินาที</span>
+                      <span className="text-sm font-bold">
+                        กำลังอ่านเนื้อหา {scannedPages.length > 1 ? `ทั้ง ${scannedPages.length} หน้า...` : 'หนังสือ...'}
+                      </span>
+                      <span className="text-xs text-slate-400">กรุณารอประมาณ 2-4 วินาที</span>
                     </div>
-                  ) : (
+                  ) : scannedPages.length === 0 ? (
                     <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
-                        onClick={() => cameraInputRef.current?.click()}
+                        onClick={() => triggerCamera('replace')}
                         className="flex items-center justify-center gap-2 py-3 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-sm font-bold shadow-md shadow-indigo-950/50 active:scale-[0.98] transition-all"
                       >
-                        <Camera size={18} />
-                        <span>ถ่ายรูปหนังสือ</span>
+                        <Camera size={18} className="shrink-0" />
+                        <span>ถ่ายรูปหน้า 1</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => galleryInputRef.current?.click()}
+                        onClick={() => triggerGallery('replace')}
                         className="flex items-center justify-center gap-2 py-3 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 border border-white/15 text-slate-100 text-sm font-bold active:scale-[0.98] transition-all"
                       >
-                        <ImagePlus size={18} className="text-indigo-300" />
+                        <ImagePlus size={18} className="text-indigo-300 shrink-0" />
                         <span>เลือกรูปภาพ</span>
                       </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {/* ปุ่มถ่ายหน้าถัดไปเพิ่ม หรือ เลือกรูปเพิ่ม */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => triggerCamera('append')}
+                          className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-indigo-950/50 active:scale-[0.98] transition-all"
+                        >
+                          <Plus size={16} className="shrink-0" />
+                          <span>ถ่ายหน้า {scannedPages.length + 1} เพิ่ม</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerGallery('append')}
+                          className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 border border-white/15 text-slate-100 text-xs sm:text-sm font-bold active:scale-[0.98] transition-all"
+                        >
+                          <ImagePlus size={16} className="text-indigo-300 shrink-0" />
+                          <span>เพิ่มรูปหน้าถัดไป</span>
+                        </button>
+                      </div>
+
+                      {/* แถบแสดงรูปตัวอย่างทุกหน้าที่สแกนไว้ */}
+                      <div className="bg-slate-900/70 p-2.5 rounded-xl border border-white/10">
+                        <div className="flex items-center gap-2.5 overflow-x-auto pb-1 pt-1 custom-scrollbar">
+                          {scannedPages.map((pg, idx) => (
+                            <div key={idx} className="relative shrink-0 group">
+                              <img
+                                src={pg.previewUrl}
+                                alt={`หน้า ${idx + 1}`}
+                                className="w-12 h-16 object-cover rounded-lg border border-indigo-400/30"
+                              />
+                              <span className="absolute bottom-0.5 left-0.5 right-0.5 bg-slate-950/80 text-[10px] text-center font-bold text-slate-200 rounded">
+                                หน้า {idx + 1}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveScannedPage(idx)}
+                                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow hover:bg-red-500"
+                                title="ลบหน้านี้"
+                              >
+                                <X size={11} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1.5">
+                          * รูปใช้สแกนชั่วคราวเท่านั้น จะถูกล้างออกทันทีเมื่อกดยืนยันลงรับ
+                        </p>
+                      </div>
                     </div>
                   )}
 
                   {scanSuccess && (
                     <div className="mt-3 text-xs sm:text-sm text-emerald-200 bg-emerald-500/15 border border-emerald-500/30 rounded-xl py-2 px-3 flex items-center gap-2 font-semibold">
                       <CheckCircle size={16} className="shrink-0 text-emerald-400" />
-                      <span>ดึงข้อมูลลงช่องเรียบร้อย! ตรวจสอบแล้วกดยืนยันได้เลย</span>
-                    </div>
-                  )}
-
-                  {scanPreview && !scanning && (
-                    <div className="mt-3 flex items-center gap-3 bg-slate-900/70 p-2.5 rounded-xl border border-white/10">
-                      <img src={scanPreview} alt="ตัวอย่างที่สแกน" className="w-11 h-14 object-cover rounded-lg border border-white/15" />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-bold text-slate-200 truncate">สแกนจากภาพล่าสุดแล้ว</p>
-                        <p className="text-xs text-slate-400">กดถ่ายใหม่ได้ทันทีสำหรับฉบับถัดไป</p>
-                      </div>
+                      <span>อ่านครบ {scannedPages.length} หน้าแล้ว! ถ่ายหน้าถัดไปเพิ่ม หรือกดยืนยันได้เลย</span>
                     </div>
                   )}
                 </div>
                 
                 {/* Inputs */}
-                <div className={`space-y-4 ${filterDate ? 'opacity-50 pointer-events-none' : ''}`}>
+                <div className={`space-y-4 pb-2 ${filterDate ? 'opacity-50 pointer-events-none' : ''}`}>
                    <div>
                       <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">ความเร่งด่วน</label>
-                      <div className="grid grid-cols-4 gap-2">
+                      <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
                         {URGENCY_LEVELS.map(l=>(
                           <button
                             key={l.id}
@@ -1160,7 +1271,7 @@ export default function App() {
                 </div>
              </div>
 
-             <div className="p-4 border-t border-white/[0.08] bg-[#111827] shrink-0 z-10">
+             <div className="p-3.5 sm:p-4 border-t border-white/[0.08] bg-[#111827] shrink-0 z-10">
                 {filterDate ? (
                   <button onClick={() => setFilterDate('')} className="w-full py-3.5 rounded-xl text-slate-200 text-sm font-bold border border-white/15 hover:bg-white/5 transition-all flex justify-center items-center gap-2">
                     <Eraser size={16}/> เคลียร์การค้นหาเพื่อลงรับใหม่
@@ -1171,63 +1282,113 @@ export default function App() {
                   </button>
                 )}
                 
-                {showSuccess && <div className="mt-2.5 text-sm text-center text-emerald-400 font-bold flex items-center justify-center gap-1.5 animate-in fade-in slide-in-from-bottom-1"><CheckCircle size={16}/> บันทึกเรียบร้อยแล้ว</div>}
-                {errorMsg && <div className="mt-2.5 text-sm text-center text-red-400 font-bold flex items-center justify-center gap-1.5 animate-in fade-in slide-in-from-bottom-1"><AlertCircle size={16} className="shrink-0"/> <span>{errorMsg}</span></div>}
+                {showSuccess && <div className="mt-2 text-sm text-center text-emerald-400 font-bold flex items-center justify-center gap-1.5 animate-in fade-in slide-in-from-bottom-1"><CheckCircle size={16}/> บันทึกเรียบร้อยแล้ว</div>}
+                {errorMsg && <div className="mt-2 text-xs sm:text-sm text-center text-red-400 font-bold flex items-center justify-center gap-1.5 animate-in fade-in slide-in-from-bottom-1"><AlertCircle size={16} className="shrink-0"/> <span>{errorMsg}</span></div>}
              </div>
           </div>
 
-          {/* Right Panel: List */}
-          <div className={`${mobileTab === 'list' ? 'flex' : 'hidden'} lg:flex flex-1 flex-col bg-[#0f172a] overflow-hidden relative`}>
-             <div className="px-4 sm:px-6 py-4 border-b border-white/[0.08] flex gap-3 shrink-0 items-center overflow-x-auto bg-[#0f172a]">
-                <div className="relative flex-1 min-w-[180px] group">
-                  <Search size={18} className="absolute left-3.5 top-3.5 text-slate-400 group-focus-within:text-slate-200 transition-colors"/>
-                  <input
-                    className="w-full pl-10 pr-4 py-3 text-base bg-slate-900/60 border border-slate-700/70 rounded-xl focus:border-indigo-500/60 focus:bg-slate-900 outline-none transition-all placeholder:text-slate-500 text-slate-100"
-                    placeholder="ค้นหาเลขรับ (เช่น 1/70) หรือชื่อเรื่อง..."
-                    value={filterTerm}
-                    onChange={e=>setFilterTerm(e.target.value)}
-                  />
+          {/* Right Panel: List (เต็มจอบนมือถือเมื่อกดแท็บรายการ / แสดงคู่กันด้านขวาบนจอคอม) */}
+          <div className={`${mobileTab === 'list' ? 'flex' : 'hidden'} lg:flex flex-1 flex-col bg-[#0f172a] overflow-hidden relative min-h-0`}>
+             {/* แถบค้นหาและตัวกรอง: บนมือถือพับเก็บตัวกรองได้ไม่ให้รกจอ / บนจอคอมเรียงแถวเดียวสวยงาม */}
+             <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/[0.08] bg-[#0f172a] shrink-0 space-y-3 md:space-y-0">
+                <div className="flex gap-2.5 sm:gap-3 items-center">
+                  <div className="relative flex-1 min-w-0 group">
+                    <Search size={18} className="absolute left-3.5 top-3.5 text-slate-400 group-focus-within:text-slate-200 transition-colors"/>
+                    <input
+                      className="w-full pl-10 pr-4 py-3 text-sm sm:text-base bg-slate-900/60 border border-slate-700/70 rounded-xl focus:border-indigo-500/60 focus:bg-slate-900 outline-none transition-all placeholder:text-slate-500 text-slate-100"
+                      placeholder="ค้นหาเลขรับ (เช่น 1/70) หรือชื่อเรื่อง..."
+                      value={filterTerm}
+                      onChange={e=>setFilterTerm(e.target.value)}
+                    />
+                  </div>
+
+                  {/* ปุ่มเปิด-ปิดตัวกรองบนจอมือถือ */}
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileFilters(!showMobileFilters)}
+                    className={`md:hidden flex items-center gap-1.5 px-3.5 py-3 rounded-xl border text-xs font-bold shrink-0 transition-all ${(filterDate || filterDepartment !== 'all' || filterStatus !== 'all' || showMobileFilters) ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-200' : 'bg-slate-900/60 border-slate-700/70 text-slate-300'}`}
+                  >
+                    <ListFilter size={17} />
+                    <span>ตัวกรอง</span>
+                  </button>
+
+                  {/* ตัวกรองสำหรับจอแท็บเล็ตและคอม (แสดงแนวนอนตลอดเวลา) */}
+                  <div className="hidden md:flex items-center gap-3 shrink-0">
+                    <div className="relative w-40">
+                      <input 
+                        type="date" 
+                        value={filterDate} 
+                        onChange={(e) => setFilterDate(e.target.value)} 
+                        className={`w-full px-3.5 py-3 text-sm lg:text-base rounded-xl border focus:border-indigo-500/60 outline-none cursor-pointer transition-all [color-scheme:dark] ${filterDate ? 'bg-indigo-900/50 border-indigo-500 text-white' : 'bg-slate-900/60 border-slate-700/70 text-slate-200'}`} 
+                      />
+                    </div>
+                    <div className="w-48">
+                      <CustomSelect 
+                        value={filterDepartment} 
+                        options={[{value:'all',label:'ทุกส่วนงาน'}, ...DEPARTMENTS.map(d => ({value: d, label: d}))]} 
+                        onChange={setFilterDepartment} 
+                        icon={Building2} 
+                        placeholder="ส่วนงาน"
+                      />
+                    </div>
+                    <div className="w-36">
+                      <CustomSelect 
+                        value={filterStatus} 
+                        options={[{value:'all',label:'ทุกสถานะ'},{value:'pending',label:'รอเสนอ'},{value:'signed',label:'เซ็นแล้ว'},{value:'returned',label:'คืนเรื่อง'}]} 
+                        onChange={setFilterStatus} 
+                        icon={Filter} 
+                        placeholder="สถานะ"
+                      />
+                    </div>
+                  </div>
                 </div>
-                {/* 📅 Date Picker */}
-                <div className="relative min-w-[150px] group">
-                   <div className={`absolute inset-0 bg-indigo-500/20 blur-md rounded-xl transition-opacity ${filterDate ? 'opacity-100' : 'opacity-0'}`}></div>
-                   <input 
-                      type="date" 
-                      value={filterDate} 
-                      onChange={(e) => setFilterDate(e.target.value)} 
-                      className={`relative w-full px-3.5 py-3 text-base rounded-xl border focus:border-indigo-500/60 outline-none cursor-pointer transition-all [color-scheme:dark] ${filterDate ? 'bg-indigo-900/50 border-indigo-500 text-white' : 'bg-slate-900/60 border-slate-700/70 text-slate-200'}`} 
-                   />
-                </div>
-                {/* Department Filter */}
-                <div className="w-48 shrink-0">
-                  <CustomSelect 
-                    value={filterDepartment} 
-                    options={[{value:'all',label:'ทุกส่วนงาน'}, ...DEPARTMENTS.map(d => ({value: d, label: d}))]} 
-                    onChange={setFilterDepartment} 
-                    icon={Building2} 
-                    placeholder="ส่วนงาน"
-                  />
-                </div>
-                {/* Status Filter */}
-                <div className="w-40 shrink-0">
-                  <CustomSelect 
-                    value={filterStatus} 
-                    options={[{value:'all',label:'ทุกสถานะ'},{value:'pending',label:'รอเสนอ'},{value:'signed',label:'เซ็นแล้ว'},{value:'returned',label:'คืนเรื่อง'}]} 
-                    onChange={setFilterStatus} 
-                    icon={Filter} 
-                    placeholder="สถานะ"
-                  />
-                </div>
+
+                {/* ถาดตัวกรองบนจอมือถือ (กางออกเป็นระเบียบ ไม่ซ้อนกัน) */}
+                {showMobileFilters && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 md:hidden animate-in fade-in slide-in-from-top-1">
+                    <div>
+                      <input 
+                        type="date" 
+                        value={filterDate} 
+                        onChange={(e) => setFilterDate(e.target.value)} 
+                        className={`w-full px-3.5 py-2.5 text-sm rounded-xl border outline-none [color-scheme:dark] ${filterDate ? 'bg-indigo-900/50 border-indigo-500 text-white' : 'bg-slate-900/60 border-slate-700/70 text-slate-200'}`} 
+                      />
+                    </div>
+                    <CustomSelect 
+                      value={filterDepartment} 
+                      options={[{value:'all',label:'ทุกส่วนงาน'}, ...DEPARTMENTS.map(d => ({value: d, label: d}))]} 
+                      onChange={setFilterDepartment} 
+                      icon={Building2} 
+                      placeholder="ส่วนงาน"
+                    />
+                    <CustomSelect 
+                      value={filterStatus} 
+                      options={[{value:'all',label:'ทุกสถานะ'},{value:'pending',label:'รอเสนอ'},{value:'signed',label:'เซ็นแล้ว'},{value:'returned',label:'คืนเรื่อง'}]} 
+                      onChange={setFilterStatus} 
+                      icon={Filter} 
+                      placeholder="สถานะ"
+                    />
+                    {(filterDate || filterDepartment !== 'all' || filterStatus !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => { setFilterDate(''); setFilterDepartment('all'); setFilterStatus('all'); }}
+                        className="text-xs font-bold text-indigo-300 underline py-1 text-right"
+                      >
+                        ล้างตัวกรองทั้งหมด
+                      </button>
+                    )}
+                  </div>
+                )}
              </div>
 
-             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3.5 pb-24 custom-scrollbar">
+             <div className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-3 sm:space-y-3.5 pb-8 lg:pb-24 custom-scrollbar min-h-0">
                 {loading ? (
                   <div className="flex flex-col items-center justify-center py-32 text-slate-400 gap-4">
                     <div className="w-8 h-8 border-2 border-slate-700 border-t-indigo-500 rounded-full animate-spin"></div>
                     <span className="text-sm">กำลังโหลดรายการหนังสือ...</span>
                   </div>
                 ) : filteredDocs.length===0 ? (
-                  <div className="flex flex-col items-center justify-center py-32 text-slate-400 border-2 border-dashed border-slate-800 rounded-3xl m-4">
+                  <div className="flex flex-col items-center justify-center py-24 text-slate-400 border-2 border-dashed border-slate-800 rounded-3xl m-2 sm:m-4">
                     <div className="bg-slate-800/60 p-4 rounded-full mb-3"><FileText size={26} className="text-slate-400"/></div>
                     <p className="text-base font-medium">{filterDate ? `ไม่พบเอกสารของวันที่ ${new Date(filterDate).toLocaleDateString('th-TH')}` : 'ไม่พบเอกสาร'}</p>
                   </div>
@@ -1246,8 +1407,28 @@ export default function App() {
           </div>
         </div>
 
-        {/* Footer Credit */}
-        <div className="fixed bottom-3 right-6 z-[100] group select-none cursor-default opacity-50 hover:opacity-100 transition-opacity hidden sm:block">
+        {/* 📱 Bottom Navigation Bar สำหรับจอมือถือและแท็บเล็ตแนวตั้ง (กดสลับหน้าด้วยนิ้วโป้งสะดวก ไม่เบียด Header) */}
+        <nav className="flex lg:hidden bg-[#111827]/95 backdrop-blur-xl border-t border-white/[0.1] px-4 py-2 gap-3 shrink-0 z-30">
+          <button
+            type="button"
+            onClick={() => setMobileTab('form')}
+            className={`flex-1 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all ${mobileTab === 'form' ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-900/40' : 'bg-slate-800/50 text-slate-400 hover:text-slate-200'}`}
+          >
+            <Camera size={17} />
+            <span>สแกน / ลงรับใหม่</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileTab('list')}
+            className={`flex-1 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all ${mobileTab === 'list' ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-900/40' : 'bg-slate-800/50 text-slate-400 hover:text-slate-200'}`}
+          >
+            <FileText size={17} />
+            <span>รายการหนังสือ ({filteredDocs.length})</span>
+          </button>
+        </nav>
+
+        {/* Footer Credit (Desktop) */}
+        <div className="fixed bottom-3 right-6 z-[100] group select-none cursor-default opacity-50 hover:opacity-100 transition-opacity hidden lg:block">
            <div className="flex items-center gap-2">
                <span className="relative flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-500 opacity-75"></span>
