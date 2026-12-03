@@ -42,29 +42,27 @@ const DEPARTMENTS = [
   "ส่วนสวัสดิการฯ", "ส่วนสถานพยาบาล", "ส่วนพัฒนาผู้ต้องขัง 1", "ส่วนพัฒนาผู้ต้องขัง 2", "หน่วยงานภายนอก/อื่นๆ"
 ];
 
-// 📅 คำนวณปีงบประมาณราชการอัตโนมัติ (ตั้งแต่ 1 ต.ค. ขึ้นปีงบประมาณใหม่)
-const getFiscalYearBE = (date = new Date()) => {
-  const yearCE = date.getFullYear();
-  const month = date.getMonth(); // 0 = Jan ... 9 = Oct
-  return month >= 9 ? yearCE + 544 : yearCE + 543;
+// 📅 คำนวณปี พ.ศ. ตามปีปฏิทินราชการสารบรรณ (1 ม.ค. – 31 ธ.ค. เริ่มรันเลข 1 ใหม่ทุกวันที่ 1 มกราคม)
+const getCalendarYearBE = (date = new Date()) => {
+  return date.getFullYear() + 543;
 };
 
-const CURRENT_FISCAL_YEAR = getFiscalYearBE(); // เช่น ธ.ค. 2026 -> 2570
-const CURRENT_FY_SHORT = String(CURRENT_FISCAL_YEAR).slice(-2); // "70"
+const CURRENT_YEAR_BE = getCalendarYearBE(); // เช่น ธ.ค. 2026 -> 2569, ม.ค. 2027 -> 2570
+const CURRENT_YEAR_SHORT = String(CURRENT_YEAR_BE).slice(-2); // "69" (และเป็น "70" อัตโนมัติในวันที่ 1 ม.ค. 2570)
 
-// ตรวจสอบปีงบประมาณของรายการเอกสาร (รองรับทั้งเอกสารใหม่และเอกสารเก่าปี 69)
-const getDocFiscalYear = (doc) => {
-  if (doc.fiscalYear) return Number(doc.fiscalYear);
+// ตรวจสอบปี พ.ศ. ของรายการเอกสารตามปีปฏิทิน
+const getDocYearBE = (doc) => {
+  if (doc.calendarYear) return Number(doc.calendarYear);
   const d = doc.receivedAt instanceof Date ? doc.receivedAt : new Date();
-  return getFiscalYearBE(d);
+  return getCalendarYearBE(d);
 };
 
-// แสดงเลขรับในรูปแบบ ".../70" (หรือ ".../69" สำหรับเอกสารปีเก่า)
+// แสดงเลขรับในรูปแบบ ".../69" (และ ".../70" เมื่อขึ้นปี พ.ศ. 2570)
 const formatDocNumber = (doc) => {
   if (doc.displayNumber) return doc.displayNumber;
   if (!doc.runningNumber) return '-';
-  const fyShort = String(getDocFiscalYear(doc)).slice(-2);
-  return `${doc.runningNumber}/${fyShort}`;
+  const yrShort = String(getDocYearBE(doc)).slice(-2);
+  return `${doc.runningNumber}/${yrShort}`;
 };
 
 // Theme Colors (Deep Twilight - Clear & Readable)
@@ -752,7 +750,7 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
   const [editDepartment, setEditDepartment] = useState(docItem.department || DEPARTMENTS[0]);
   const [saving, setSaving] = useState(false);
 
-  const docFyShort = String(getDocFiscalYear(docItem)).slice(-2);
+  const docFyShort = String(getDocYearBE(docItem)).slice(-2);
 
   const handleSave = async () => {
     setSaving(true);
@@ -806,7 +804,7 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
 
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1.5 ml-1 uppercase tracking-wider flex items-center gap-1.5">
-                  <Hash size={14}/> เลขรับ (ปีงบ {docFyShort})
+                  <Hash size={14}/> เลขรับ (พ.ศ. 25{docFyShort})
                 </label>
                 <div className="flex items-center gap-2">
                   <GlassInput
@@ -953,12 +951,12 @@ export default function App() {
     return () => unsubscribe();
   }, [filterDate]);
 
-  // 🔢 คำนวณเลขรับถัดไปเฉพาะในปีงบประมาณปัจจุบัน (เริ่มที่ 1/70 อัตโนมัติ หรือตามเลขที่แก้เอง)
+  // 🔢 คำนวณเลขรับถัดไปตามปีปฏิทิน (รันต่อเนื่องถึง 31 ธ.ค. และเริ่มนับ 1 ใหม่อัตโนมัติทุกวันที่ 1 ม.ค.)
   const autoNextRunningNumber = useMemo(() => {
-    const currentFyDocs = documents.filter(d => getDocFiscalYear(d) === CURRENT_FISCAL_YEAR);
-    if (currentFyDocs.length === 0) return 1;
-    const maxInFy = Math.max(...currentFyDocs.map(d => Number(d.runningNumber) || 0));
-    return maxInFy + 1;
+    const currentYearDocs = documents.filter(d => getDocYearBE(d) === CURRENT_YEAR_BE);
+    if (currentYearDocs.length === 0) return 1;
+    const maxInYear = Math.max(...currentYearDocs.map(d => Number(d.runningNumber) || 0));
+    return maxInYear + 1;
   }, [documents]);
 
   const activeNextNumber = useMemo(() => {
@@ -1082,11 +1080,11 @@ export default function App() {
       localStorage.setItem('director_book_log_receivers', JSON.stringify(updatedRecs));
 
       const nextNum = activeNextNumber;
-      const displayNum = `${nextNum}/${CURRENT_FY_SHORT}`;
+      const displayNum = `${nextNum}/${CURRENT_YEAR_SHORT}`;
 
       await addDoc(collection(db, 'director_submissions'), {
           runningNumber: nextNum,
-          fiscalYear: CURRENT_FISCAL_YEAR,
+          calendarYear: CURRENT_YEAR_BE,
           displayNumber: displayNum,
           subject: subject.trim(),
           department,
@@ -1219,7 +1217,7 @@ export default function App() {
                 ระบบรับหนังสือเสนอ ผอ.
               </h1>
               <p className="text-xs sm:text-sm text-slate-400 font-medium tracking-wide truncate">
-                ทัณฑสถานวัยหนุ่มกลาง • ปีงบ {CURRENT_FISCAL_YEAR}
+                ทัณฑสถานวัยหนุ่มกลาง • ประจำปี พ.ศ. {CURRENT_YEAR_BE}
               </p>
             </div>
           </div>
@@ -1255,7 +1253,7 @@ export default function App() {
                  <PenTool size={16} className="text-indigo-400"/> ลงรับหนังสือใหม่
                </h2>
                <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-300 border border-indigo-500/20">
-                 ปีงบ {CURRENT_FY_SHORT}
+                 พ.ศ. {CURRENT_YEAR_BE}
                </span>
              </div>
 
@@ -1293,7 +1291,7 @@ export default function App() {
                          autoFocus
                          className="w-24 px-2.5 py-1 text-right text-2xl font-black bg-slate-900 border border-indigo-500 rounded-xl text-white outline-none"
                        />
-                       <span className="text-xl font-bold text-slate-400">/{CURRENT_FY_SHORT}</span>
+                       <span className="text-xl font-bold text-slate-400">/{CURRENT_YEAR_SHORT}</span>
                      </div>
                    ) : (
                      <div
@@ -1304,7 +1302,7 @@ export default function App() {
                        <span className="text-4xl font-black text-white tracking-tight drop-shadow-md">
                          {activeNextNumber}
                        </span>
-                       <span className="text-2xl font-bold text-indigo-300">/{CURRENT_FY_SHORT}</span>
+                       <span className="text-2xl font-bold text-indigo-300">/{CURRENT_YEAR_SHORT}</span>
                      </div>
                    )}
                 </div>
@@ -1495,7 +1493,7 @@ export default function App() {
                   </button>
                 ) : (
                   <button onClick={handleSubmit} disabled={submitting || scanning} className={`w-full py-3.5 rounded-xl text-white text-base font-bold shadow-lg shadow-indigo-900/30 flex justify-center items-center gap-2 transition-all ${(submitting || scanning)?'bg-slate-800 text-slate-500 cursor-wait':'bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98]'}`}>
-                    {submitting ? "กำลังบันทึก..." : <><Save size={18}/> ยืนยันลงรับ ({activeNextNumber}/{CURRENT_FY_SHORT})</>}
+                    {submitting ? "กำลังบันทึก..." : <><Save size={18}/> ยืนยันลงรับ ({activeNextNumber}/{CURRENT_YEAR_SHORT})</>}
                   </button>
                 )}
                 
@@ -1513,7 +1511,7 @@ export default function App() {
                     <Search size={18} className="absolute left-3.5 top-3.5 text-slate-400 group-focus-within:text-slate-200 transition-colors"/>
                     <input
                       className="w-full pl-10 pr-4 py-3 text-sm sm:text-base bg-slate-900/60 border border-slate-700/70 rounded-xl focus:border-indigo-500/60 focus:bg-slate-900 outline-none transition-all placeholder:text-slate-500 text-slate-100"
-                      placeholder="ค้นหาเลขรับ (เช่น 1/70) หรือชื่อเรื่อง..."
+                      placeholder="ค้นหาเลขรับ (เช่น 2134/69) หรือชื่อเรื่อง..."
                       value={filterTerm}
                       onChange={e=>setFilterTerm(e.target.value)}
                     />
