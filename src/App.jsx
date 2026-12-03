@@ -16,7 +16,7 @@ import {
   Filter, Download, X, StickyNote,
   ChevronDown, Check, Edit, 
   AlertTriangle, FileText, Eraser,
-  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter
+  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter, FileWarning, Ban
 } from 'lucide-react';
 
 // ------------------------------------------------------------------
@@ -78,8 +78,15 @@ const URGENCY_LEVELS = [
 const STATUS_LEVELS = {
   'pending': { label: 'รอเสนอ', color: 'bg-amber-500/15 text-amber-200 border border-amber-500/30', icon: Clock, titleColor: 'text-slate-100', borderColor: 'border-amber-500/30' },
   'signed': { label: 'เซ็นแล้ว', color: 'bg-emerald-500/15 text-emerald-200 border border-emerald-500/30', icon: CheckSquare, titleColor: 'text-emerald-300', borderColor: 'border-emerald-500/30' },
+  'revision': { label: 'ส่งกลับแก้ไข', color: 'bg-orange-500/20 text-orange-200 border border-orange-500/35', icon: FileWarning, titleColor: 'text-orange-200', borderColor: 'border-orange-500/35' },
   'returned': { label: 'คืนเรื่อง', color: 'bg-red-500/15 text-red-200 border border-red-500/30', icon: RefreshCcw, titleColor: 'text-red-300', borderColor: 'border-red-500/30' },
+  'cancelled': { label: 'ยกเลิกเรื่อง', color: 'bg-slate-600/30 text-slate-300 border border-slate-500/40', icon: Ban, titleColor: 'text-slate-400 line-through', borderColor: 'border-slate-600/40' },
 };
+
+const STATUS_OPTIONS = [
+  { value: 'all', label: 'ทุกสถานะ' },
+  ...Object.entries(STATUS_LEVELS).map(([key, cfg]) => ({ value: key, label: cfg.label }))
+];
 
 // --- Helper: Compress Image before sending to Gemini Vision API ---
 const compressImageToBase64 = (file, maxDim = 1600, quality = 0.82) => {
@@ -441,8 +448,157 @@ const ApiKeyModal = ({ isOpen, onClose, apiKey, onSaveKey }) => {
   );
 };
 
+// 🏷️ Status Picker Badge (คลิกแล้วเลือกสถานะได้ทันทีทั้ง 5 สถานะ ไม่ต้องกดคลิกวนหลายรอบ)
+const StatusBadgeMenu = ({ currentStatus, onSelectStatus, compact = false }) => {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef(null);
+  const statusConfig = STATUS_LEVELS[currentStatus] || STATUS_LEVELS['pending'];
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [open]);
+
+  return (
+    <div className="relative" ref={menuRef}>
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
+        className={`cursor-pointer transform transition-all hover:scale-[1.03] active:scale-95 rounded-xl font-bold flex items-center gap-1.5 whitespace-nowrap ${
+          compact ? 'px-3 py-1.5 text-xs' : 'px-3.5 py-1.5 text-sm'
+        } ${statusConfig.color}`}
+      >
+        {statusConfig.icon && React.createElement(statusConfig.icon, { size: compact ? 14 : 15 })}
+        <span>{statusConfig.label}</span>
+        <ChevronDown size={13} className={`opacity-70 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute right-0 mt-2 w-44 z-[200] bg-[#1e293b] border border-white/15 rounded-xl shadow-[0_15px_40px_rgba(0,0,0,0.85)] p-1.5 space-y-1 animate-in fade-in zoom-in-95 duration-150"
+        >
+          {Object.entries(STATUS_LEVELS).map(([key, cfg]) => {
+            const IconComp = cfg.icon;
+            const active = key === currentStatus;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  if (key !== currentStatus) onSelectStatus(key);
+                }}
+                className={`w-full px-3 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-between transition-all ${
+                  active ? `${cfg.color}` : 'text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  {IconComp && <IconComp size={15} />}
+                  {cfg.label}
+                </span>
+                {active && <Check size={14} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// 💬 Quick Reason Modal (เด้งถามสั้นๆ เมื่อเลือก ส่งกลับแก้ไข / คืนเรื่อง / ยกเลิกเรื่อง กดบันทึกข้ามได้)
+const StatusReasonModal = ({ target, onClose, onConfirm }) => {
+  const [reason, setReason] = useState(target?.doc?.returnReason || '');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setReason(target?.doc?.returnReason || '');
+  }, [target]);
+
+  if (!target) return null;
+
+  const { doc: docItem, newStatus } = target;
+  const cfg = STATUS_LEVELS[newStatus] || STATUS_LEVELS['revision'];
+  const titleMap = {
+    revision: 'ระบุสิ่งที่ต้องส่งกลับแก้ไข',
+    returned: 'ระบุเหตุผลการคืนเรื่อง',
+    cancelled: 'ระบุสาเหตุการยกเลิกเรื่อง',
+  };
+  const placeholderMap = {
+    revision: 'เช่น แก้คำผิดหน้า 2 / แนบใบเสนอราคาเพิ่ม (เว้นว่างได้)...',
+    returned: 'เช่น ข้อมูลไม่ครบถ้วน / ผิดระเบียบ (เว้นว่างได้)...',
+    cancelled: 'เช่น หน่วยงานขอถอนเรื่อง / ลงซ้ำ (เว้นว่างได้)...',
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    await onConfirm(docItem.id, newStatus, reason.trim());
+    setSaving(false);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 animate-in fade-in zoom-in-95 duration-150">
+      <GlassCard className="w-full max-w-md p-6 bg-[#1e293b]/95 !border-slate-700/40">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2.5">
+            <div className={`px-3 py-1.5 rounded-xl text-sm font-bold flex items-center gap-1.5 ${cfg.color}`}>
+              {cfg.icon && React.createElement(cfg.icon, { size: 16 })}
+              <span>{cfg.label}</span>
+            </div>
+            <span className="text-sm font-bold text-slate-400">({formatDocNumber(docItem)})</span>
+          </div>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-200 p-1.5 rounded-lg hover:bg-white/5">
+            <X size={20} />
+          </button>
+        </div>
+
+        <p className="text-sm font-semibold text-slate-200 mb-3 line-clamp-2">{docItem.subject}</p>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5 ml-1">
+              {titleMap[newStatus] || 'หมายเหตุเพิ่มเติม'} (ไม่บังคับ)
+            </label>
+            <GlassTextArea
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder={placeholderMap[newStatus] || 'ระบุรายละเอียด...'}
+              className="h-24 !bg-slate-900/70"
+              autoFocus
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-5 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 text-white hover:bg-indigo-500 transition-all shadow-lg shadow-indigo-900/30"
+            >
+              {saving ? 'กำลังบันทึก...' : `ยืนยันเปลี่ยนเป็น "${cfg.label}"`}
+            </button>
+          </div>
+        </form>
+      </GlassCard>
+    </div>
+  );
+};
+
 // 🔥 Document Card (Responsive: ไม่เบียดบนจอมือถือ และวางแนวนอนเต็มตาบนจอคอม)
-const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handleDelete }) => {
+const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDelete }) => {
   const statusConfig = STATUS_LEVELS[doc.status] || STATUS_LEVELS['pending'];
   const urgencyStyle = URGENCY_LEVELS.find(u => u.id === doc.urgency);
   
@@ -471,13 +627,11 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handle
           </div>
           {getUrgencyBadge()}
         </div>
-        <button
-          type="button"
-          onClick={() => handleStatusToggle(doc.id, doc.status)}
-          className={`active:scale-95 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap ${statusConfig.color}`}
-        >
-          {statusConfig.icon && React.createElement(statusConfig.icon, { size: 14 })} {statusConfig.label}
-        </button>
+        <StatusBadgeMenu
+          currentStatus={doc.status}
+          onSelectStatus={(newStatus) => onStatusSelect(doc, newStatus)}
+          compact
+        />
       </div>
       
       {/* กล่องเลขรับ .../70 (สำหรับจอแท็บเล็ตและคอม) */}
@@ -531,8 +685,15 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handle
                 </span>
               )}
               {doc.returnReason && (
-                <span className="text-xs sm:text-sm px-2.5 py-1.5 bg-red-900/25 rounded-lg text-red-200 border border-red-500/30 break-words leading-relaxed">
-                  ⚠️ คืนเรื่อง: {doc.returnReason}
+                <span className={`text-xs sm:text-sm px-2.5 py-1.5 rounded-lg border break-words leading-relaxed ${
+                  doc.status === 'revision'
+                    ? 'bg-orange-950/40 text-orange-200 border-orange-500/30'
+                    : doc.status === 'cancelled'
+                    ? 'bg-slate-800/70 text-slate-300 border-slate-600/50'
+                    : 'bg-red-900/25 text-red-200 border-red-500/30'
+                }`}>
+                  {doc.status === 'revision' ? '🛠️ ส่งกลับแก้ไข: ' : doc.status === 'cancelled' ? '🚫 ยกเลิก: ' : '⚠️ คืนเรื่อง: '}
+                  {doc.returnReason}
                 </span>
               )}
             </div>
@@ -553,12 +714,10 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handle
 
       {/* ปุ่มสถานะ & จัดการ (เฉพาะจอแท็บเล็ตและคอม) */}
       <div className="hidden sm:flex flex-col justify-between items-end pl-4 border-l border-white/[0.06] shrink-0">
-          <div
-            onClick={() => handleStatusToggle(doc.id, doc.status)}
-            className={`cursor-pointer transform transition-transform hover:scale-105 active:scale-95 px-3.5 py-1.5 rounded-xl text-sm font-bold flex items-center gap-1.5 whitespace-nowrap ${statusConfig.color}`}
-          >
-            {statusConfig.icon && React.createElement(statusConfig.icon, { size: 15 })} {statusConfig.label}
-          </div>
+          <StatusBadgeMenu
+            currentStatus={doc.status}
+            onSelectStatus={(newStatus) => onStatusSelect(doc, newStatus)}
+          />
           <div className="flex gap-1 opacity-80 group-hover:opacity-100 transition-opacity mt-2">
             <button onClick={() => setDetailDoc(doc)} className="p-2 text-slate-400 hover:text-slate-100 hover:bg-white/10 rounded-lg transition-colors" title="แก้ไขรายละเอียด">
               <Edit size={17}/>
@@ -573,19 +732,20 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, handleStatusToggle, handle
 // 📝 Detail Modal (ขยายตัวอักษรให้อ่านสบายตา + แก้เลขรับได้ด้วยเผื่อต้องปรับ)
 const DetailModal = ({ docItem, onClose, onSave }) => {
   const [editRunningNumber, setEditRunningNumber] = useState(docItem.runningNumber || '');
+  const [editStatus, setEditStatus] = useState(docItem.status || 'pending');
   const [editSubject, setEditSubject] = useState(docItem.subject || '');
   const [editNote, setEditNote] = useState(docItem.note || '');
   const [returnReason, setReturnReason] = useState(docItem.returnReason || '');
   const [editDepartment, setEditDepartment] = useState(docItem.department || DEPARTMENTS[0]);
   const [saving, setSaving] = useState(false);
 
-  const statusConfig = STATUS_LEVELS[docItem.status] || STATUS_LEVELS['pending'];
   const docFyShort = String(getDocFiscalYear(docItem)).slice(-2);
 
   const handleSave = async () => {
     setSaving(true);
     const parsedNum = parseInt(editRunningNumber, 10);
     const updatedFields = {
+      status: editStatus,
       subject: editSubject,
       note: editNote,
       returnReason: returnReason,
@@ -621,12 +781,14 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
 
         <div className="p-6 sm:p-8 space-y-6 overflow-y-auto custom-scrollbar bg-[#0f172a]/20">
            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="flex items-center justify-between p-4 rounded-xl border border-white/[0.08] bg-white/[0.02]">
-                <span className="text-sm font-bold text-slate-300">สถานะปัจจุบัน</span>
-                <div className={`flex items-center gap-2 font-bold text-sm px-3.5 py-1.5 rounded-xl ${statusConfig.color}`}>
-                   {statusConfig.icon && React.createElement(statusConfig.icon, { size: 16 })}
-                   {statusConfig.label}
-                </div>
+              <div>
+                <CustomSelect
+                  label="สถานะหนังสือ"
+                  value={editStatus}
+                  options={Object.entries(STATUS_LEVELS).map(([key, cfg]) => ({ value: key, label: cfg.label }))}
+                  onChange={setEditStatus}
+                  icon={Filter}
+                />
               </div>
 
               <div>
@@ -662,8 +824,8 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
                   <GlassTextArea value={editNote} onChange={(e) => setEditNote(e.target.value)} placeholder="-" className="min-h-[100px]" />
                </div>
                <div>
-                  <label className="block text-sm font-bold text-red-300 mb-2 ml-1 flex items-center gap-2"><AlertTriangle size={16}/> เหตุผลการคืนเรื่อง</label>
-                  <GlassTextArea value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="-" className="min-h-[100px] border-red-500/20 bg-red-500/5 focus:border-red-500/40" />
+                  <label className="block text-sm font-bold text-orange-300 mb-2 ml-1 flex items-center gap-2"><AlertTriangle size={16}/> รายละเอียดส่งกลับแก้ไข / คืน / ยกเลิก</label>
+                  <GlassTextArea value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="-" className="min-h-[100px] border-orange-500/20 bg-orange-500/5 focus:border-orange-500/40" />
                </div>
            </div>
         </div>
@@ -701,6 +863,7 @@ export default function App() {
   const [filterStatus, setFilterStatus] = useState('all'); 
   const [filterDepartment, setFilterDepartment] = useState('all'); 
   const [detailDoc, setDetailDoc] = useState(null);
+  const [statusReasonTarget, setStatusReasonTarget] = useState(null); // { doc, newStatus }
 
   // 🤖 AI Camera / OCR States (รองรับสแกนหลายหน้าต่อเนื่อง)
   const [geminiKey, setGeminiKey] = useState(() => import.meta.env.VITE_GEMINI_API_KEY || localStorage.getItem('director_log_gemini_key') || '');
@@ -938,10 +1101,27 @@ export default function App() {
     }
   };
 
-  const handleStatusToggle = async (docId, status) => {
-    const next = status === 'pending' ? 'signed' : status === 'signed' ? 'returned' : 'pending';
-    try { await updateDoc(doc(db, 'director_submissions', docId), { status: next }); } catch(e){}
+  const handleStatusSelect = async (docItem, newStatus) => {
+    if (['revision', 'returned', 'cancelled'].includes(newStatus)) {
+      setStatusReasonTarget({ doc: docItem, newStatus });
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'director_submissions', docItem.id), { status: newStatus });
+    } catch (e) {}
   };
+
+  const handleConfirmStatusReason = async (docId, newStatus, reasonText) => {
+    try {
+      await updateDoc(doc(db, 'director_submissions', docId), {
+        status: newStatus,
+        returnReason: reasonText
+      });
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+
   const handleDelete = async (id) => { try { await deleteDoc(doc(db, 'director_submissions', id)); } catch(e){} };
   const handleUpdateDoc = async (docId, newData) => { try { await updateDoc(doc(db, 'director_submissions', docId), newData); } catch (e) { alert(e.message); }};
   
@@ -952,8 +1132,8 @@ export default function App() {
     let table = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
       <head><meta charset="UTF-8"></head><body><table>
-      <thead><tr><th>เลขรับ</th><th>วันที่</th><th>เวลา</th><th>ความเร่งด่วน</th><th>เรื่อง</th><th>หน่วยงาน</th><th>ผู้รับ</th><th>หมายเหตุ</th><th>คืนเรื่อง</th><th>สถานะ</th></tr></thead>
-      <tbody>${filteredDocs.map(doc => `<tr><td>="${formatDocNumber(doc)}"</td><td>${fmt(doc.receivedAt)}</td><td>${fmtT(doc.receivedAt)}</td><td>${URGENCY_LEVELS.find(l=>l.id===doc.urgency)?.label}</td><td>${doc.subject}</td><td>${doc.department}</td><td>${doc.receiverName}</td><td>${doc.note||''}</td><td>${doc.returnReason||''}</td><td>${STATUS_LEVELS[doc.status]?.label}</td></tr>`).join('')}</tbody>
+      <thead><tr><th>เลขรับ</th><th>วันที่</th><th>เวลา</th><th>ความเร่งด่วน</th><th>เรื่อง</th><th>หน่วยงาน</th><th>ผู้รับ</th><th>หมายเหตุ</th><th>แก้ไข/คืน/ยกเลิก</th><th>สถานะ</th></tr></thead>
+      <tbody>${filteredDocs.map(doc => `<tr><td>="${formatDocNumber(doc)}"</td><td>${fmt(doc.receivedAt)}</td><td>${fmtT(doc.receivedAt)}</td><td>${URGENCY_LEVELS.find(l=>l.id===doc.urgency)?.label}</td><td>${doc.subject}</td><td>${doc.department}</td><td>${doc.receiverName}</td><td>${doc.note||''}</td><td>${doc.returnReason||''}</td><td>${STATUS_LEVELS[doc.status]?.label || 'รอเสนอ'}</td></tr>`).join('')}</tbody>
       </table></body></html>`;
     const blob = new Blob([table], { type: 'application/vnd.ms-excel' });
     const url = URL.createObjectURL(blob);
@@ -993,6 +1173,7 @@ export default function App() {
       
       <MourningSash />
       {detailDoc && <DetailModal docItem={detailDoc} onClose={() => setDetailDoc(null)} onSave={handleUpdateDoc} />}
+      <StatusReasonModal target={statusReasonTarget} onClose={() => setStatusReasonTarget(null)} onConfirm={handleConfirmStatusReason} />
       <ApiKeyModal isOpen={isApiModalOpen} onClose={() => { setIsApiModalOpen(false); setPendingScanTrigger(false); }} apiKey={geminiKey} onSaveKey={handleSaveApiKey} />
 
       {/* Hidden File Inputs for Camera & Multi-Image Upload */}
@@ -1354,10 +1535,10 @@ export default function App() {
                         placeholder="ส่วนงาน"
                       />
                     </div>
-                    <div className="w-36">
+                    <div className="w-40">
                       <CustomSelect 
                         value={filterStatus} 
-                        options={[{value:'all',label:'ทุกสถานะ'},{value:'pending',label:'รอเสนอ'},{value:'signed',label:'เซ็นแล้ว'},{value:'returned',label:'คืนเรื่อง'}]} 
+                        options={STATUS_OPTIONS} 
                         onChange={setFilterStatus} 
                         icon={Filter} 
                         placeholder="สถานะ"
@@ -1386,7 +1567,7 @@ export default function App() {
                     />
                     <CustomSelect 
                       value={filterStatus} 
-                      options={[{value:'all',label:'ทุกสถานะ'},{value:'pending',label:'รอเสนอ'},{value:'signed',label:'เซ็นแล้ว'},{value:'returned',label:'คืนเรื่อง'}]} 
+                      options={STATUS_OPTIONS} 
                       onChange={setFilterStatus} 
                       icon={Filter} 
                       placeholder="สถานะ"
@@ -1421,7 +1602,7 @@ export default function App() {
                       key={doc.id} 
                       doc={doc} 
                       setDetailDoc={setDetailDoc} 
-                      handleStatusToggle={handleStatusToggle} 
+                      onStatusSelect={handleStatusSelect} 
                       handleDelete={handleDelete}
                     />
                   ))
