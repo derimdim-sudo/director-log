@@ -115,10 +115,70 @@ const compressImageToBase64 = (file, maxDim = 1600, quality = 0.82) => {
   });
 };
 
-// --- Helper: Call Gemini API to Extract Thai Official Document Fields ---
+// --- Helper: Auto-discover available Gemini Flash/Vision models & extract fields ---
+let cachedWorkingModel = null;
+
+const getAvailableGeminiModels = async (cleanKey) => {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      const msg = data?.error?.message || `HTTP ${res.status}`;
+      if (res.status === 400 || res.status === 403 || msg.toLowerCase().includes('api key')) {
+        throw new Error(`API Key ใช้งานไม่ได้ (${msg})`);
+      }
+      return [];
+    }
+
+    const supported = (data.models || [])
+      .filter(m =>
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent') &&
+        !m.name.includes('tts') &&
+        !m.name.includes('imagen') &&
+        !m.name.includes('embedding') &&
+        !m.name.includes('audio') &&
+        !m.name.includes('robotics') &&
+        !m.name.includes('computer-use')
+      )
+      .map(m => m.name.replace(/^models\//, ''));
+
+    // จัดลำดับเลือกโมเดลตระกูล flash ที่เร็วและประหยัดโควตาที่สุดก่อนเสมอ
+    supported.sort((a, b) => {
+      const score = (name) => {
+        if (name.includes('flash') && !name.includes('lite') && !name.includes('8b')) return 1;
+        if (name.includes('flash-lite')) return 2;
+        if (name.includes('flash')) return 3;
+        if (name.includes('pro')) return 4;
+        return 5;
+      };
+      return score(a) - score(b) || b.localeCompare(a);
+    });
+
+    return supported;
+  } catch (err) {
+    if (err.message.includes('API Key')) throw err;
+    return [];
+  }
+};
+
+const extractJsonObject = (rawText) => {
+  if (!rawText) throw new Error("AI ไม่ได้ส่งข้อความตอบกลับ");
+  const cleaned = rawText.replace(/```json|```/gi, '').trim();
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+    return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+  }
+  return JSON.parse(cleaned);
+};
+
 const analyzeDocumentWithGemini = async (apiKey, base64Data, mimeType) => {
+  const cleanKey = apiKey.trim();
   const prompt = `คุณคือผู้ช่วยอ่านหนังสือราชการไทย (ของทัณฑสถานวัยหนุ่มกลาง / กรมราชทัณฑ์ หรือหนังสือจากหน่วยงานภายนอก)
-จงอ่านรูปภาพหน้าแรกของหนังสือราชการนี้ แล้วสกัดข้อมูลออกมาเป็น JSON เท่านั้น ตามโครงสร้างนี้:
+จงอ่านรูปภาพหน้าแรกของหนังสือราชการนี้ แล้วตอบกลับเป็น JSON เท่านั้น (ห้ามมีคำอธิบายอื่นปน) ตามโครงสร้างนี้:
 {
   "subject": "ข้อความในหัวข้อ 'เรื่อง' ของหนังสือ (เอาเฉพาะเนื้อหาชื่อเรื่อง ไม่ต้องมีคำว่า 'เรื่อง' นำหน้า)",
   "department": "เลือก 1 ชื่อหน่วยงานเจ้าของเรื่องที่ตรงที่สุดจากรายการนี้เท่านั้น: ${JSON.stringify(DEPARTMENTS)} (ดูจากหัวข้อ 'ส่วนราชการ' หรือหน่วยงานที่ออกหนังสือ หากเป็นหน่วยงานนอกทัณฑสถานวัยหนุ่มกลาง ให้เลือก 'หน่วยงานภายนอก/อื่นๆ')",
@@ -126,13 +186,20 @@ const analyzeDocumentWithGemini = async (apiKey, base64Data, mimeType) => {
   "note": "สรุปเลขที่หนังสือ (เช่น ที่ ยธ .../...) และลงวันที่ สั้นๆ สำหรับช่องหมายเหตุ เช่น 'ที่ ยธ 0720.1/123 ลว. 2 ธ.ค. 69' (ถ้าไม่มีให้ใส่ค่าว่าง '')"
 }`;
 
-  const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-  let lastError = null;
+  const discovered = await getAvailableGeminiModels(cleanKey);
+  const fallbackModels = ['gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  const modelsToTry = [
+    ...(cachedWorkingModel ? [cachedWorkingModel] : []),
+    ...discovered,
+    ...fallbackModels
+  ].filter((v, i, arr) => v && arr.indexOf(v) === i).slice(0, 6);
+
+  let errors = [];
 
   for (const model of modelsToTry) {
     try {
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cleanKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -140,12 +207,11 @@ const analyzeDocumentWithGemini = async (apiKey, base64Data, mimeType) => {
             contents: [{
               parts: [
                 { text: prompt },
-                { inline_data: { mime_type: mimeType, data: base64Data } }
+                { inlineData: { mimeType: mimeType, data: base64Data } }
               ]
             }],
             generationConfig: {
-              temperature: 0.1,
-              responseMimeType: "application/json"
+              temperature: 0.1
             }
           })
         }
@@ -155,23 +221,24 @@ const analyzeDocumentWithGemini = async (apiKey, base64Data, mimeType) => {
       if (!response.ok) {
         const errMsg = data?.error?.message || `HTTP ${response.status}`;
         if (response.status === 400 && errMsg.toLowerCase().includes('api key')) {
-          throw new Error("API Key ไม่ถูกต้อง กรุณาตรวจสอบ Gemini API Key อีกครั้ง");
+          throw new Error("API Key ไม่ถูกต้อง กรุณาตรวจสอบรหัสอีกครั้ง");
         }
-        lastError = new Error(errMsg);
+        errors.push(`${model}: ${errMsg}`);
         continue;
       }
 
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      const cleaned = rawText.replace(/```json|```/g, '').trim();
-      const parsed = JSON.parse(cleaned);
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const rawText = parts.map(p => p.text || '').join('\n').trim();
+      const parsed = extractJsonObject(rawText);
+      cachedWorkingModel = model;
       return parsed;
     } catch (err) {
-      if (err.message.includes("API Key ไม่ถูกต้อง")) throw err;
-      lastError = err;
+      if (err.message.includes("API Key")) throw err;
+      errors.push(`${model}: ${err.message}`);
     }
   }
 
-  throw lastError || new Error("ไม่สามารถวิเคราะห์รูปภาพได้ กรุณาลองใหม่อีกครั้ง");
+  throw new Error(errors[0] || "ไม่สามารถวิเคราะห์รูปภาพได้ กรุณาลองใหม่อีกครั้ง");
 };
 
 // --- Custom Components ---
