@@ -191,7 +191,7 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
   "subject": "ข้อความในหัวข้อ 'เรื่อง' จากหน้าแรกของหนังสือ (เอาเฉพาะเนื้อหาชื่อเรื่องครบถ้วน ไม่ต้องย่อคำว่า ... และไม่ต้องมีคำว่า 'เรื่อง' นำหน้า)",
   "department": "เลือก 1 ชื่อหน่วยงานเจ้าของเรื่องที่ตรงที่สุดจากรายการนี้เท่านั้น: ${JSON.stringify(DEPARTMENTS)} (ดูจากหัวข้อ 'ส่วนราชการ' ในหน้าแรก หากเป็นหน่วยงานนอกทัณฑสถานวัยหนุ่มกลาง ให้เลือก 'หน่วยงานภายนอก/อื่นๆ')",
   "urgency": "ระดับชั้นความเร็วของหนังสือ เลือก 1 ค่าจาก: 'normal' (ปกติ/ไม่ระบุ), 'urgent' (ด่วน), 'very_urgent' (ด่วนมาก), 'most_urgent' (ด่วนที่สุด)",
-  "note": "อ่านเนื้อหาทุกหน้ารวมถึงย่อหน้าสุดท้าย (เช่น จึงเรียนมาเพื่อโปรดพิจารณา...) แล้วสรุปใจความสำคัญแบบสั้นกระชับที่สุด (1 ประโยคสั้นๆ ไม่เกิน 90 ตัวอักษร) ว่าขออะไร/ทำอะไร/ยอดเงินรวมเท่าไร/จำนวนเท่าไร เช่น 'ขออนุมัติซื้อแก๊สหุงต้ม 3 ถัง รวมเป็นเงิน 1,350 บาท เพื่อฝึกวิชาชีพ' (ไม่ต้องใส่เลขที่หนังสือ ไม่ต้องเกริ่นนำยาว)"
+  "note": "อ่านเนื้อหาทุกหน้ารวมถึงย่อหน้าสุดท้ายและตารางแนบ (เช่น ใบสั่งซื้อ/ใบเสนอราคา/รายการพัสดุ) แล้วสรุปลงช่องหมายเหตุตามกฎนี้:\n1) กรณีมีตารางใบสั่งซื้อ/รายการพัสดุ: หากมี 1-4 รายการ ให้ระบุชื่อและจำนวนครบ เช่น 'รายการซื้อ: 1. กระดาษ A4 (10 รีม) 2. หมึกพิมพ์ (4 กล่อง) — รวมเป็นเงิน 4,850 บาท' | หากมี 5 รายการขึ้นไป ให้ยกตัวอย่างรายการหลัก 3-4 รายการแรก แล้วสรุปยอดรวม เช่น 'รายการซื้อ: 1. ... 2. ... 3. ... (และอื่นๆ รวม 12 รายการ) — รวมเป็นเงิน 15,400 บาท'\n2) กรณีบันทึกทั่วไปที่ไม่มีใบสั่งซื้อ: สรุปใจความสำคัญสั้นกระชับ 1 ประโยค ว่าขออะไร/ทำอะไร/ยอดเงินหรือจำนวนเท่าไร (ไม่ต้องใส่เลขที่หนังสือ ไม่ต้องเกริ่นนำยาว)"
 }`;
 
   const imageParts = pages.map(p => ({
@@ -597,10 +597,12 @@ const StatusReasonModal = ({ target, onClose, onConfirm }) => {
   );
 };
 
-// 🔥 Document Card (Responsive: ไม่เบียดบนจอมือถือ และวางแนวนอนเต็มตาบนจอคอม)
+// 🔥 Document Card (Responsive: ไม่เบียดบนจอมือถือ และมีปุ่มย่อ-ขยายเมื่อรายการสั่งซื้อยาว)
 const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDelete }) => {
+  const [noteExpanded, setNoteExpanded] = useState(false);
   const statusConfig = STATUS_LEVELS[doc.status] || STATUS_LEVELS['pending'];
   const urgencyStyle = URGENCY_LEVELS.find(u => u.id === doc.urgency);
+  const isLongNote = Boolean(doc.note && (doc.note.length > 95 || doc.note.includes('\n')));
   
   const formatDate = (d) => d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
   const formatTime = (d) => d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
@@ -678,14 +680,25 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
           </div>
 
           {(doc.note || doc.returnReason) && (
-            <div className="mt-2.5 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 sm:gap-2">
+            <div className="mt-2.5 flex flex-col gap-1.5">
               {doc.note && (
-                <span className="text-xs sm:text-sm px-2.5 py-1.5 bg-slate-800/80 rounded-lg text-slate-200 border border-slate-700/70 break-words leading-relaxed">
-                  📌 {doc.note}
-                </span>
+                <div className="text-xs sm:text-sm px-3 py-2 bg-slate-800/80 rounded-xl text-slate-200 border border-slate-700/70 break-words leading-relaxed">
+                  <div className={noteExpanded ? 'whitespace-pre-line' : 'line-clamp-2 whitespace-pre-line'}>
+                    📌 {doc.note}
+                  </div>
+                  {isLongNote && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); setNoteExpanded(!noteExpanded); }}
+                      className="mt-1 text-xs font-bold text-indigo-300 hover:text-indigo-200 inline-flex items-center gap-1"
+                    >
+                      <span>{noteExpanded ? 'ย่อลง ▴' : 'ดูรายการทั้งหมด ▾'}</span>
+                    </button>
+                  )}
+                </div>
               )}
               {doc.returnReason && (
-                <span className={`text-xs sm:text-sm px-2.5 py-1.5 rounded-lg border break-words leading-relaxed ${
+                <div className={`text-xs sm:text-sm px-3 py-1.5 rounded-xl border break-words leading-relaxed w-fit max-w-full ${
                   doc.status === 'revision'
                     ? 'bg-orange-950/40 text-orange-200 border-orange-500/30'
                     : doc.status === 'cancelled'
@@ -694,7 +707,7 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
                 }`}>
                   {doc.status === 'revision' ? '🛠️ ส่งกลับแก้ไข: ' : doc.status === 'cancelled' ? '🚫 ยกเลิก: ' : '⚠️ คืนเรื่อง: '}
                   {doc.returnReason}
-                </span>
+                </div>
               )}
             </div>
           )}
@@ -1469,8 +1482,8 @@ export default function App() {
                    </div>
 
                    <div>
-                      <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">หมายเหตุ (สรุปใจความสำคัญ)</label>
-                      <GlassTextArea value={note} onChange={e=>setNote(e.target.value)} placeholder="AI จะสรุปใจความสั้นๆ ในบันทึกให้ หรือพิมพ์เพิ่มเติม..." className="h-20" />
+                      <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">หมายเหตุ (สรุปใจความ / รายการสั่งซื้อ)</label>
+                      <GlassTextArea value={note} onChange={e=>setNote(e.target.value)} placeholder="AI จะสรุปใจความหรือดึงรายการจากใบสั่งซื้อมาใส่ให้อัตโนมัติ..." className="h-24" />
                    </div>
                 </div>
              </div>
