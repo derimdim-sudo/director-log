@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { initializeApp } from 'firebase/app';
 import { 
   getFirestore, collection, addDoc, query, onSnapshot, serverTimestamp, 
-  deleteDoc, doc, updateDoc, limit, orderBy, where 
+  deleteDoc, doc, updateDoc, limit, orderBy, where, runTransaction 
 } from 'firebase/firestore';
 import { 
   getAuth, 
@@ -864,6 +864,8 @@ export default function App() {
   const [note, setNote] = useState('');
   const [customNextNum, setCustomNextNum] = useState(''); // สำหรับให้ผู้ใช้พิมพ์เปลี่ยนเลขเริ่มต้นเองได้
   const [isEditingNum, setIsEditingNum] = useState(false);
+  const [counterLastNum, setCounterLastNum] = useState(0); // ตัวนับคิวกลางจาก Firestore กันเลขซ้ำเวลาใช้พร้อมกันหลายคน
+  const [lastAssignedBadge, setLastAssignedBadge] = useState(null); // { displayNum, subject } แจ้งเลขที่ได้จริงหลังบันทึก
 
   const [submitting, setSubmitting] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -906,6 +908,20 @@ export default function App() {
       } catch (e) {}
     }
     return () => unsubAuth();
+  }, []);
+
+  // 🔒 ซิงค์ตัวนับคิวกลางแบบ Real-time (เพื่อให้เห็นเลขถัดไปตรงกันทุกเครื่อง แม้เปิดโหมดค้นหาหรือใช้พร้อมกัน 2-3 คน)
+  useEffect(() => {
+    if (!db) return;
+    const counterRef = doc(db, 'director_counters', `year_${CURRENT_YEAR_BE}`);
+    const unsubCounter = onSnapshot(counterRef, (snap) => {
+      if (snap.exists()) {
+        setCounterLastNum(Number(snap.data()?.lastNumber) || 0);
+      } else {
+        setCounterLastNum(0);
+      }
+    });
+    return () => unsubCounter();
   }, []);
 
   // 🔥 โหลดข้อมูลเรียงตามเวลาล่าสุด (receivedAt desc) เพื่อให้เลขปีงบใหม่ 1/70 อยู่บนสุดเสมอ ไม่จมใต้เลข 2121 ของปี 69
@@ -951,13 +967,14 @@ export default function App() {
     return () => unsubscribe();
   }, [filterDate]);
 
-  // 🔢 คำนวณเลขรับถัดไปตามปีปฏิทิน (รันต่อเนื่องถึง 31 ธ.ค. และเริ่มนับ 1 ใหม่อัตโนมัติทุกวันที่ 1 ม.ค.)
+  // 🔢 คำนวณเลขรับถัดไปตามปีปฏิทิน (เทียบทั้งตัวนับคิวกลางและรายการล่าสุด)
   const autoNextRunningNumber = useMemo(() => {
     const currentYearDocs = documents.filter(d => getDocYearBE(d) === CURRENT_YEAR_BE);
-    if (currentYearDocs.length === 0) return 1;
-    const maxInYear = Math.max(...currentYearDocs.map(d => Number(d.runningNumber) || 0));
-    return maxInYear + 1;
-  }, [documents]);
+    const maxInDocs = currentYearDocs.length > 0
+      ? Math.max(...currentYearDocs.map(d => Number(d.runningNumber) || 0))
+      : 0;
+    return Math.max(counterLastNum, maxInDocs) + 1;
+  }, [documents, counterLastNum]);
 
   const activeNextNumber = useMemo(() => {
     const parsed = parseInt(customNextNum, 10);
@@ -1079,21 +1096,55 @@ export default function App() {
       setSavedReceivers(updatedRecs);
       localStorage.setItem('director_book_log_receivers', JSON.stringify(updatedRecs));
 
-      const nextNum = activeNextNumber;
-      const displayNum = `${nextNum}/${CURRENT_YEAR_SHORT}`;
+      const trimmedSubject = subject.trim();
+      const trimmedNote = note.trim();
+      const manualNum = parseInt(customNextNum, 10);
+      const hasManualOverride = isEditingNum && !isNaN(manualNum) && manualNum > 0;
 
-      await addDoc(collection(db, 'director_submissions'), {
-          runningNumber: nextNum,
+      // বর্তমানค่าสูงสุดที่หน้าจอรู้ เอาไว้เป็นฐานขั้นต่ำเผื่อปีใหม่ยังไม่มีตัวนับ
+      const currentYearDocs = documents.filter(d => getDocYearBE(d) === CURRENT_YEAR_BE);
+      const localMax = currentYearDocs.length > 0
+        ? Math.max(...currentYearDocs.map(d => Number(d.runningNumber) || 0))
+        : 0;
+
+      // 🔒 ใช้ Firestore Transaction ล็อกคิวแจกเลขทีละคน (กดพร้อมกัน 2-5 คนในเสี้ยววินาทีเดียวกันก็จะไม่ซ้ำกัน 100%)
+      const counterRef = doc(db, 'director_counters', `year_${CURRENT_YEAR_BE}`);
+      const newDocRef = doc(collection(db, 'director_submissions'));
+
+      const assignedDisplayNum = await runTransaction(db, async (transaction) => {
+        const counterSnap = await transaction.get(counterRef);
+        const dbLast = counterSnap.exists() ? (Number(counterSnap.data()?.lastNumber) || 0) : 0;
+        const baseLast = Math.max(dbLast, localMax);
+
+        // ถ้าผู้ใช้ไม่ได้ตั้งใจพิมพ์เลขเอง ระบบจะหยิบคิวถัดไปจากฐานข้อมูลล่าสุดเสมอ
+        const assignedNum = hasManualOverride ? manualNum : (baseLast + 1);
+        const disp = `${assignedNum}/${CURRENT_YEAR_SHORT}`;
+
+        transaction.set(
+          counterRef,
+          {
+            lastNumber: Math.max(baseLast, assignedNum),
+            calendarYear: CURRENT_YEAR_BE,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+
+        transaction.set(newDocRef, {
+          runningNumber: assignedNum,
           calendarYear: CURRENT_YEAR_BE,
-          displayNumber: displayNum,
-          subject: subject.trim(),
+          displayNumber: disp,
+          subject: trimmedSubject,
           department,
           urgency,
           receiverName: trimmedName,
-          note: note.trim(), 
+          note: trimmedNote,
           status: 'pending',
           receivedAt: serverTimestamp(),
-          submittedBy: user?.uid || 'staff'
+          submittedBy: user?.uid || 'staff',
+        });
+
+        return disp;
       });
 
       setSubject('');
@@ -1103,8 +1154,9 @@ export default function App() {
       setHasAnalyzedCurrentPages(false);
       setCustomNextNum('');
       setIsEditingNum(false);
+      setLastAssignedBadge({ displayNum: assignedDisplayNum, subject: trimmedSubject });
       setShowSuccess(true);
-      setTimeout(() => setShowSuccess(false), 3000);
+      setTimeout(() => setShowSuccess(false), 6000);
     } catch (err) {
       setErrorMsg("Error: " + err.message);
     } finally {
@@ -1487,17 +1539,42 @@ export default function App() {
              </div>
 
              <div className="p-3.5 sm:p-4 border-t border-white/[0.08] bg-[#111827] shrink-0 z-10">
+                {/* 🎯 ป้ายแจ้งเลขรับที่ได้จริงของเครื่องนี้ (กันเขียนเลขผิดสลับกับเพื่อนเวลาลงรับพร้อมกันหลายคน) */}
+                {lastAssignedBadge && (
+                  <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-between gap-2 animate-in fade-in slide-in-from-bottom-1">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                        <CheckCircle size={14} className="shrink-0" />
+                        <span>บันทึกสำเร็จ! ได้เลขรับที่</span>
+                      </div>
+                      <p className="text-xs text-slate-300 truncate mt-0.5">{lastAssignedBadge.subject}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xl font-black text-emerald-200 bg-slate-900/80 px-3 py-1 rounded-lg border border-emerald-500/30">
+                        {lastAssignedBadge.displayNum}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setLastAssignedBadge(null)}
+                        className="text-slate-400 hover:text-slate-200 p-1"
+                        title="ปิดป้ายแจ้งเตือน"
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {filterDate ? (
                   <button onClick={() => setFilterDate('')} className="w-full py-3.5 rounded-xl text-slate-200 text-sm font-bold border border-white/15 hover:bg-white/5 transition-all flex justify-center items-center gap-2">
                     <Eraser size={16}/> เคลียร์การค้นหาเพื่อลงรับใหม่
                   </button>
                 ) : (
                   <button onClick={handleSubmit} disabled={submitting || scanning} className={`w-full py-3.5 rounded-xl text-white text-base font-bold shadow-lg shadow-indigo-900/30 flex justify-center items-center gap-2 transition-all ${(submitting || scanning)?'bg-slate-800 text-slate-500 cursor-wait':'bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98]'}`}>
-                    {submitting ? "กำลังบันทึก..." : <><Save size={18}/> ยืนยันลงรับ ({activeNextNumber}/{CURRENT_YEAR_SHORT})</>}
+                    {submitting ? "กำลังล็อกคิวเลขรับ..." : <><Save size={18}/> ยืนยันลงรับ ({activeNextNumber}/{CURRENT_YEAR_SHORT})</>}
                   </button>
                 )}
                 
-                {showSuccess && <div className="mt-2 text-sm text-center text-emerald-400 font-bold flex items-center justify-center gap-1.5 animate-in fade-in slide-in-from-bottom-1"><CheckCircle size={16}/> บันทึกเรียบร้อยแล้ว</div>}
                 {errorMsg && <div className="mt-2 text-xs sm:text-sm text-center text-red-400 font-bold flex items-center justify-center gap-1.5 animate-in fade-in slide-in-from-bottom-1"><AlertCircle size={16} className="shrink-0"/> <span>{errorMsg}</span></div>}
              </div>
           </div>
