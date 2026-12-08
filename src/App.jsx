@@ -122,6 +122,7 @@ const compressImageToBase64 = (file, maxDim = 1600, quality = 0.82) => {
 
 // --- Helper: Auto-discover available Gemini Flash/Vision models & extract fields ---
 let cachedWorkingModel = null;
+const exhaustedModels = new Set(); // จำโมเดลที่ติด limit: 0 หรือโควตาเต็มไว้ จะได้ข้ามทันทีไม่ต้องลองซ้ำ
 
 const getAvailableGeminiModels = async (cleanKey) => {
   try {
@@ -138,28 +139,40 @@ const getAvailableGeminiModels = async (cleanKey) => {
     }
 
     const supported = (data.models || [])
-      .filter(m =>
-        Array.isArray(m.supportedGenerationMethods) &&
-        m.supportedGenerationMethods.includes('generateContent') &&
-        !m.name.includes('tts') &&
-        !m.name.includes('imagen') &&
-        !m.name.includes('embedding') &&
-        !m.name.includes('audio') &&
-        !m.name.includes('robotics') &&
-        !m.name.includes('computer-use')
-      )
+      .filter(m => {
+        const n = (m.name || '').toLowerCase();
+        return (
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          !n.includes('tts') &&
+          !n.includes('imagen') &&
+          !n.includes('embedding') &&
+          !n.includes('audio') &&
+          !n.includes('robotics') &&
+          !n.includes('computer-use') &&
+          !n.includes('thinking') &&
+          !n.includes('learnlm') &&
+          !n.includes('gemma') &&
+          !n.includes('omni') // ข้ามโมเดล omni-preview ที่ Free Tier ตั้ง limit: 0
+        );
+      })
       .map(m => m.name.replace(/^models\//, ''));
 
-    // จัดลำดับเลือกโมเดลตระกูล flash ที่เร็วและประหยัดโควตาที่สุดก่อนเสมอ
+    // จัดลำดับเลือกโมเดลตัวหลัก (Stable GA) ที่มีโควตาฟรีเยอะที่สุดขึ้นก่อนเสมอ แล้วค่อยตามด้วยตัวสำรอง
     supported.sort((a, b) => {
       const score = (name) => {
-        if (name.includes('flash') && !name.includes('lite') && !name.includes('8b')) return 1;
-        if (name.includes('flash-lite')) return 2;
-        if (name.includes('flash')) return 3;
-        if (name.includes('pro')) return 4;
-        return 5;
+        const isPreview = name.includes('preview') || name.includes('exp');
+        if (name === 'gemini-2.5-flash') return 1;
+        if (name === 'gemini-2.5-flash-lite') return 2;
+        if (name === 'gemini-2.0-flash') return 3;
+        if (name === 'gemini-2.0-flash-lite') return 4;
+        if (!isPreview && name.includes('flash') && !name.includes('lite')) return 5;
+        if (!isPreview && name.includes('flash-lite')) return 6;
+        if (name.includes('flash') && !name.includes('pro')) return 7;
+        if (!isPreview && name.includes('pro')) return 9;
+        return 10;
       };
-      return score(a) - score(b) || b.localeCompare(a);
+      return score(a) - score(b);
     });
 
     return supported;
@@ -197,14 +210,15 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
   }));
 
   const discovered = await getAvailableGeminiModels(cleanKey);
-  const fallbackModels = ['gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  const preferredStableModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite'];
   const modelsToTry = [
-    ...(cachedWorkingModel ? [cachedWorkingModel] : []),
+    ...(cachedWorkingModel && !exhaustedModels.has(cachedWorkingModel) ? [cachedWorkingModel] : []),
+    ...preferredStableModels.filter(m => discovered.length === 0 || discovered.includes(m)),
     ...discovered,
-    ...fallbackModels
-  ].filter((v, i, arr) => v && arr.indexOf(v) === i).slice(0, 6);
+  ].filter((v, i, arr) => v && !exhaustedModels.has(v) && arr.indexOf(v) === i).slice(0, 12);
 
   let errors = [];
+  let allQuotaExceeded = true;
 
   for (const model of modelsToTry) {
     try {
@@ -233,6 +247,15 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
         if (response.status === 400 && errMsg.toLowerCase().includes('api key')) {
           throw new Error("API Key ไม่ถูกต้อง กรุณาตรวจสอบรหัสอีกครั้ง");
         }
+        if (response.status === 429 || errMsg.toLowerCase().includes('quota')) {
+          // ถ้าโมเดลนั้นตั้ง limit: 0 หรือโควตารายวันหมด ให้จำไว้จะได้ไม่เสียเวลาเรียกซ้ำอีก
+          if (errMsg.includes('limit: 0') || errMsg.includes('per day')) {
+            exhaustedModels.add(model);
+            if (cachedWorkingModel === model) cachedWorkingModel = null;
+          }
+        } else {
+          allQuotaExceeded = false;
+        }
         errors.push(`${model}: ${errMsg}`);
         continue;
       }
@@ -244,8 +267,13 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
       return parsed;
     } catch (err) {
       if (err.message.includes("API Key")) throw err;
+      allQuotaExceeded = false;
       errors.push(`${model}: ${err.message}`);
     }
+  }
+
+  if (allQuotaExceeded && errors.length > 0) {
+    throw new Error("โควตาฟรีของ API Key นี้เต็มชั่วคราวแล้วครับ (สามารถสลับเอา API Key อีกตัวใน Google AI Studio มาวางแทนได้ทันที หรือรอรีเซ็ตโควตา)");
   }
 
   throw new Error(errors[0] || "ไม่สามารถวิเคราะห์รูปภาพได้ กรุณาลองใหม่อีกครั้ง");
