@@ -120,11 +120,17 @@ const compressImageToBase64 = (file, maxDim = 1600, quality = 0.82) => {
   });
 };
 
-// --- Helper: Auto-discover available Gemini Flash/Vision models & extract fields ---
+// --- Helper: Auto-discover available Gemini Flash-Lite / Vision models (Ultra Cost-Optimized) ---
 let cachedWorkingModel = null;
-const exhaustedModels = new Set(); // จำโมเดลที่ติด limit: 0 หรือโควตาเต็มไว้ จะได้ข้ามทันทีไม่ต้องลองซ้ำ
+let cachedDiscoveredModels = null;
+let cachedKeyUsed = null;
+const exhaustedModels = new Set();
 
 const getAvailableGeminiModels = async (cleanKey) => {
+  // จำรายชื่อโมเดลไว้ในหน่วยความจำ ไม่ต้องเรียกเช็กซ้ำทุกครั้งที่กดสแกน
+  if (cachedDiscoveredModels && cachedKeyUsed === cleanKey) {
+    return cachedDiscoveredModels;
+  }
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`
@@ -153,28 +159,30 @@ const getAvailableGeminiModels = async (cleanKey) => {
           !n.includes('thinking') &&
           !n.includes('learnlm') &&
           !n.includes('gemma') &&
-          !n.includes('omni') // ข้ามโมเดล omni-preview ที่ Free Tier ตั้ง limit: 0
+          !n.includes('omni')
         );
       })
       .map(m => m.name.replace(/^models\//, ''));
 
-    // จัดลำดับเลือกโมเดลตัวหลัก (Stable GA) ที่มีโควตาฟรีเยอะที่สุดขึ้นก่อนเสมอ แล้วค่อยตามด้วยตัวสำรอง
+    // 💸 จัดลำดับให้รุ่นประหยัดสุด (Flash-Lite: ถูกกว่า 5-6 เท่า และเร็ว 1-2 วินาที) ขึ้นเป็นเบอร์ 1 เสมอ!
     supported.sort((a, b) => {
       const score = (name) => {
         const isPreview = name.includes('preview') || name.includes('exp');
-        if (name === 'gemini-2.5-flash') return 1;
-        if (name === 'gemini-2.5-flash-lite') return 2;
-        if (name === 'gemini-2.0-flash') return 3;
-        if (name === 'gemini-2.0-flash-lite') return 4;
-        if (!isPreview && name.includes('flash') && !name.includes('lite')) return 5;
-        if (!isPreview && name.includes('flash-lite')) return 6;
-        if (name.includes('flash') && !name.includes('pro')) return 7;
-        if (!isPreview && name.includes('pro')) return 9;
+        if (name === 'gemini-2.5-flash-lite') return 1;
+        if (name === 'gemini-2.0-flash-lite') return 2;
+        if (!isPreview && name.includes('flash-lite')) return 3;
+        if (name === 'gemini-2.5-flash') return 4;
+        if (name === 'gemini-2.0-flash') return 5;
+        if (!isPreview && name.includes('flash') && !name.includes('pro')) return 6;
+        if (name.includes('flash-lite')) return 7;
+        if (name.includes('flash') && !name.includes('pro')) return 8;
         return 10;
       };
       return score(a) - score(b);
     });
 
+    cachedDiscoveredModels = supported;
+    cachedKeyUsed = cleanKey;
     return supported;
   } catch (err) {
     if (err.message.includes('API Key')) throw err;
@@ -196,13 +204,12 @@ const extractJsonObject = (rawText) => {
 const analyzeDocumentWithGemini = async (apiKey, pages) => {
   const cleanKey = apiKey.trim();
   const pageCount = pages.length;
-  const prompt = `คุณคือผู้ช่วยอ่านหนังสือราชการไทย (ของทัณฑสถานวัยหนุ่มกลาง / กรมราชทัณฑ์ หรือหนังสือจากหน่วยงานภายนอก)
-จงอ่านรูปภาพหนังสือราชการทั้งหมด ${pageCount} หน้านี้ (เรียงจากหน้าแรกไปหน้าสุดท้าย) แล้วตอบกลับเป็น JSON เท่านั้น (ห้ามมีคำอธิบายอื่นปน) ตามโครงสร้างนี้:
+  const prompt = `อ่านหนังสือราชการไทย ${pageCount} หน้านี้ ตอบเป็น JSON เท่านั้น:
 {
-  "subject": "ข้อความในหัวข้อ 'เรื่อง' จากหน้าแรกของหนังสือ (เอาเฉพาะเนื้อหาชื่อเรื่องครบถ้วน ไม่ต้องย่อคำว่า ... และไม่ต้องมีคำว่า 'เรื่อง' นำหน้า)",
-  "department": "เลือก 1 ชื่อหน่วยงานเจ้าของเรื่องที่ตรงที่สุดจากรายการนี้เท่านั้น: ${JSON.stringify(DEPARTMENTS)} (ดูจากหัวข้อ 'ส่วนราชการ' ในหน้าแรก หากเป็นหน่วยงานนอกทัณฑสถานวัยหนุ่มกลาง ให้เลือก 'หน่วยงานภายนอก/อื่นๆ')",
-  "urgency": "ระดับชั้นความเร็วของหนังสือ เลือก 1 ค่าจาก: 'normal' (ปกติ/ไม่ระบุ), 'urgent' (ด่วน), 'very_urgent' (ด่วนมาก), 'most_urgent' (ด่วนที่สุด)",
-  "note": "อ่านเนื้อหาทุกหน้ารวมถึงย่อหน้าสุดท้ายและตารางแนบ (เช่น ใบสั่งซื้อ/ใบเสนอราคา/รายการพัสดุ) แล้วสรุปลงช่องหมายเหตุตามกฎนี้:\n1) กรณีมีตารางใบสั่งซื้อ/รายการพัสดุ: หากมี 1-4 รายการ ให้ระบุชื่อและจำนวนครบ เช่น 'รายการซื้อ: 1. กระดาษ A4 (10 รีม) 2. หมึกพิมพ์ (4 กล่อง) — รวมเป็นเงิน 4,850 บาท' | หากมี 5 รายการขึ้นไป ให้ยกตัวอย่างรายการหลัก 3-4 รายการแรก แล้วสรุปยอดรวม เช่น 'รายการซื้อ: 1. ... 2. ... 3. ... (และอื่นๆ รวม 12 รายการ) — รวมเป็นเงิน 15,400 บาท'\n2) กรณีบันทึกทั่วไปที่ไม่มีใบสั่งซื้อ: สรุปใจความสำคัญสั้นกระชับ 1 ประโยค ว่าขออะไร/ทำอะไร/ยอดเงินหรือจำนวนเท่าไร (ไม่ต้องใส่เลขที่หนังสือ ไม่ต้องเกริ่นนำยาว)"
+  "subject": "ข้อความหัวข้อ 'เรื่อง' จากหน้าแรกครบถ้วน (ไม่ใส่คำว่า เรื่อง นำหน้า และห้ามย่อ ...)",
+  "department": "เลือก 1 ค่าที่ตรงส่วนราชการที่สุดจาก: ${JSON.stringify(DEPARTMENTS)} (ถ้าเป็นหน่วยงานภายนอกเลือก 'หน่วยงานภายนอก/อื่นๆ')",
+  "urgency": "เลือก 1 ค่า: 'normal', 'urgent' (ด่วน), 'very_urgent' (ด่วนมาก), 'most_urgent' (ด่วนที่สุด)",
+  "note": "ถ้ามีใบสั่งซื้อ/ตารางพัสดุ: 1-4 รายการให้ระบุชื่อ+จำนวนครบและยอดรวม | 5 รายการขึ้นไปให้ระบุ 3-4 รายการแรก+(รวม X รายการ)และยอดรวม | ถ้าไม่มีใบสั่งซื้อ: สรุปใจความสำคัญสั้นๆ 1 ประโยคว่าขออะไร/ยอดเท่าไร"
 }`;
 
   const imageParts = pages.map(p => ({
@@ -210,18 +217,27 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
   }));
 
   const discovered = await getAvailableGeminiModels(cleanKey);
-  const preferredStableModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite'];
+  const preferredCheapModels = ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
   const modelsToTry = [
     ...(cachedWorkingModel && !exhaustedModels.has(cachedWorkingModel) ? [cachedWorkingModel] : []),
-    ...preferredStableModels.filter(m => discovered.length === 0 || discovered.includes(m)),
+    ...preferredCheapModels.filter(m => discovered.length === 0 || discovered.includes(m)),
     ...discovered,
-  ].filter((v, i, arr) => v && !exhaustedModels.has(v) && arr.indexOf(v) === i).slice(0, 12);
+  ].filter((v, i, arr) => v && !exhaustedModels.has(v) && arr.indexOf(v) === i).slice(0, 10);
 
   let errors = [];
   let allQuotaExceeded = true;
 
   for (const model of modelsToTry) {
     try {
+      // ปิดโหมดคิดในใจ (thinkingBudget: 0) สำหรับตระกูล 2.5 เพื่อไม่ให้เสียค่า Output Thinking Tokens แพงเกินจำเป็น
+      const genConfig = {
+        temperature: 0.1,
+        maxOutputTokens: 450,
+      };
+      if (model.includes('2.5')) {
+        genConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
       const response = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cleanKey)}`,
         {
@@ -234,9 +250,7 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
                 ...imageParts
               ]
             }],
-            generationConfig: {
-              temperature: 0.1
-            }
+            generationConfig: genConfig
           })
         }
       );
@@ -1078,8 +1092,9 @@ export default function App() {
     setHasAnalyzedCurrentPages(false);
 
     try {
+      // ย่อขนาดภาพที่ 1150px คุณภาพ 0.75 (คมชัดสำหรับอ่านตัวอักษรไทย แต่กินโทเคนรูปน้อยลงเกือบครึ่ง)
       const compressedNewPages = await Promise.all(
-        files.map(f => compressImageToBase64(f, 1500, 0.8))
+        files.map(f => compressImageToBase64(f, 1150, 0.75))
       );
       setScannedPages(prev => append ? [...prev, ...compressedNewPages] : compressedNewPages);
     } catch (err) {
