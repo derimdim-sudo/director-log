@@ -16,7 +16,7 @@ import {
   Filter, Download, X, StickyNote,
   ChevronDown, Check, Edit, 
   AlertTriangle, FileText, Eraser,
-  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter, FileWarning, Ban
+  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter, FileWarning, Ban, UserCheck
 } from 'lucide-react';
 
 // ------------------------------------------------------------------
@@ -41,6 +41,33 @@ const DEPARTMENTS = [
   "ฝ่ายบริหาร", "ส่วนทัณฑปฏิบัติ", "ส่วนปกครองผู้ต้องขัง", "ส่วนรักษาการณ์",
   "ส่วนสวัสดิการฯ", "ส่วนสถานพยาบาล", "ส่วนพัฒนาผู้ต้องขัง 1", "ส่วนพัฒนาผู้ต้องขัง 2", "หน่วยงานภายนอก/อื่นๆ"
 ];
+
+// ✍️ ข้อมูลผู้ลงนาม (กรณี ผอ. ปฏิบัติราชการปกติ vs มอบหมายรักษาราชการแทน)
+const DEFAULT_DIRECTOR_SIGNER = "นางสุนันทา คงพากเพียร (ผู้อำนวยการทัณฑสถานวัยหนุ่มกลาง)";
+const LEGACY_DIRECTOR_SIGNER = "ผู้อำนวยการทัณฑสถานวัยหนุ่มกลาง";
+const ACTING_BENYAPHA_FULL = "นางสาวเบญญาภา ศรีษะเสือ (นักวิชาการตรวจสอบภายในชำนาญการพิเศษ รักษาราชการแทน ผู้อำนวยการทัณฑสถานวัยหนุ่มกลาง)";
+const ACTING_BENYAPHA_SHORT = "รักษาราชการแทน: นางสาวเบญญาภา ศรีษะเสือ";
+
+const SIGNER_PRESETS = [
+  { id: 'director', shortLabel: 'ผอ.สุนันทา (ปกติ)', fullLabel: DEFAULT_DIRECTOR_SIGNER },
+  { id: 'benyapha', shortLabel: 'รก.ผอ.เบญญาภา', fullLabel: ACTING_BENYAPHA_FULL },
+  { id: 'other', shortLabel: 'ผู้ลงนามท่านอื่น', fullLabel: '' },
+];
+
+const isActingSigner = (signerText) => {
+  return Boolean(
+    signerText &&
+    signerText !== DEFAULT_DIRECTOR_SIGNER &&
+    signerText !== LEGACY_DIRECTOR_SIGNER &&
+    !signerText.includes('สุนันทา')
+  );
+};
+
+const formatSignerBadge = (signerText) => {
+  if (!isActingSigner(signerText)) return '';
+  if (signerText.includes('เบญญาภา')) return ACTING_BENYAPHA_SHORT;
+  return `ผู้ลงนามแทน: ${signerText}`;
+};
 
 // 📅 คำนวณปี พ.ศ. ตามปีปฏิทินราชการสารบรรณ (1 ม.ค. – 31 ธ.ค. เริ่มรันเลข 1 ใหม่ทุกวันที่ 1 มกราคม)
 const getCalendarYearBE = (date = new Date()) => {
@@ -488,8 +515,8 @@ const ApiKeyModal = ({ isOpen, onClose, apiKey, onSaveKey }) => {
   );
 };
 
-// 🏷️ Status Picker Badge (คลิกแล้วเลือกสถานะได้ทันทีทั้ง 5 สถานะ ไม่ต้องกดคลิกวนหลายรอบ)
-const StatusBadgeMenu = ({ currentStatus, onSelectStatus, compact = false }) => {
+// 🏷️ Status Picker Badge (คลิกแล้วเลือกสถานะได้ทันที พร้อมตัวเลือกด่วน เซ็นแล้วโดย ผอ. หรือ รก.ผอ.เบญญาภา)
+const StatusBadgeMenu = ({ currentStatus, currentSigner, onSelectStatus, compact = false }) => {
   const [open, setOpen] = useState(false);
   const menuRef = useRef(null);
   const statusConfig = STATUS_LEVELS[currentStatus] || STATUS_LEVELS['pending'];
@@ -520,21 +547,62 @@ const StatusBadgeMenu = ({ currentStatus, onSelectStatus, compact = false }) => 
       {open && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-0 mt-2 w-44 z-[200] bg-[#1e293b] border border-white/15 rounded-xl shadow-[0_15px_40px_rgba(0,0,0,0.85)] p-1.5 space-y-1 animate-in fade-in zoom-in-95 duration-150"
+          className="absolute right-0 mt-2 w-56 z-[200] bg-[#1e293b] border border-white/15 rounded-xl shadow-[0_15px_40px_rgba(0,0,0,0.85)] p-1.5 space-y-1 animate-in fade-in zoom-in-95 duration-150"
         >
-          {Object.entries(STATUS_LEVELS).map(([key, cfg]) => {
+          {/* ตัวเลือก: รอเสนอ */}
+          <button
+            type="button"
+            onClick={() => { setOpen(false); onSelectStatus('pending'); }}
+            className={`w-full px-3 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-between transition-all ${
+              currentStatus === 'pending' ? STATUS_LEVELS.pending.color : 'text-slate-200 hover:bg-white/10'
+            }`}
+          >
+            <span className="flex items-center gap-2"><Clock size={15} /> รอเสนอ</span>
+            {currentStatus === 'pending' && <Check size={14} />}
+          </button>
+
+          {/* ตัวเลือก: เซ็นแล้ว (ผอ. ปกติ) */}
+          <button
+            type="button"
+            onClick={() => { setOpen(false); onSelectStatus('signed', DEFAULT_DIRECTOR_SIGNER); }}
+            className={`w-full px-3 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-between transition-all ${
+              currentStatus === 'signed' && !isActingSigner(currentSigner)
+                ? STATUS_LEVELS.signed.color
+                : 'text-emerald-200 hover:bg-emerald-500/15'
+            }`}
+          >
+            <span className="flex items-center gap-2"><CheckSquare size={15} /> เซ็นแล้ว (ผอ.สุนันทา)</span>
+            {currentStatus === 'signed' && !isActingSigner(currentSigner) && <Check size={14} />}
+          </button>
+
+          {/* ตัวเลือกด่วน: เซ็นแล้ว (รักษาราชการแทน - ผอ.เบญญาภา) */}
+          <button
+            type="button"
+            onClick={() => { setOpen(false); onSelectStatus('signed', ACTING_BENYAPHA_FULL); }}
+            className={`w-full px-3 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-between transition-all ${
+              currentStatus === 'signed' && (currentSigner || '').includes('เบญญาภา')
+                ? 'bg-violet-500/25 text-violet-200 border border-violet-400/40'
+                : 'text-violet-200 hover:bg-violet-500/15'
+            }`}
+          >
+            <span className="flex items-center gap-2"><UserCheck size={15} /> เซ็นแทน (ผอ.เบญญาภา)</span>
+            {currentStatus === 'signed' && (currentSigner || '').includes('เบญญาภา') && <Check size={14} />}
+          </button>
+
+          <div className="h-px bg-white/10 my-1"></div>
+
+          {/* ตัวเลือก: ส่งกลับแก้ไข / คืนเรื่อง / ยกเลิกเรื่อง */}
+          {['revision', 'returned', 'cancelled'].map((key) => {
+            const cfg = STATUS_LEVELS[key];
             const IconComp = cfg.icon;
             const active = key === currentStatus;
             return (
               <button
                 key={key}
                 type="button"
-                onClick={() => {
-                  setOpen(false);
-                  if (key !== currentStatus) onSelectStatus(key);
-                }}
+                onClick={() => { setOpen(false); onSelectStatus(key); }}
                 className={`w-full px-3 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-between transition-all ${
-                  active ? `${cfg.color}` : 'text-slate-200 hover:bg-white/10'
+                  active ? cfg.color : 'text-slate-200 hover:bg-white/10'
                 }`}
               >
                 <span className="flex items-center gap-2">
@@ -671,7 +739,8 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
         </div>
         <StatusBadgeMenu
           currentStatus={doc.status}
-          onSelectStatus={(newStatus) => onStatusSelect(doc, newStatus)}
+          currentSigner={doc.signerName}
+          onSelectStatus={(newStatus, signerOverride) => onStatusSelect(doc, newStatus, signerOverride)}
           compact
         />
       </div>
@@ -714,6 +783,15 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
             <span className="flex items-center gap-1.5 text-slate-400">
               <User size={14} className="text-slate-500 shrink-0"/> รับโดย <span className="text-slate-200 font-medium">{doc.receiverName}</span>
             </span>
+            {isActingSigner(doc.signerName) && (
+              <span
+                title={doc.signerName}
+                className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-violet-500/15 border border-violet-400/30 text-violet-200 font-semibold"
+              >
+                <UserCheck size={13} className="text-violet-300 shrink-0" />
+                <span className="truncate max-w-[260px]">{formatSignerBadge(doc.signerName)}</span>
+              </span>
+            )}
             <span className="flex sm:hidden items-center gap-1 text-slate-400">
               <Clock size={13} className="text-slate-500 shrink-0" /> {formatDate(doc.receivedAt)} {formatTime(doc.receivedAt)} น.
             </span>
@@ -769,7 +847,8 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
       <div className="hidden sm:flex flex-col justify-between items-end pl-4 border-l border-white/[0.06] shrink-0">
           <StatusBadgeMenu
             currentStatus={doc.status}
-            onSelectStatus={(newStatus) => onStatusSelect(doc, newStatus)}
+            currentSigner={doc.signerName}
+            onSelectStatus={(newStatus, signerOverride) => onStatusSelect(doc, newStatus, signerOverride)}
           />
           <div className="flex gap-1 opacity-80 group-hover:opacity-100 transition-opacity mt-2">
             <button onClick={() => setDetailDoc(doc)} className="p-2 text-slate-400 hover:text-slate-100 hover:bg-white/10 rounded-lg transition-colors" title="แก้ไขรายละเอียด">
@@ -782,10 +861,19 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
   );
 });
 
-// 📝 Detail Modal (ขยายตัวอักษรให้อ่านสบายตา + แก้เลขรับได้ด้วยเผื่อต้องปรับ)
+// 📝 Detail Modal (ขยายตัวอักษรให้อ่านสบายตา + แก้เลขรับและผู้ลงนาม/รักษาราชการแทนได้)
 const DetailModal = ({ docItem, onClose, onSave }) => {
+  const initialSigner = docItem.signerName || DEFAULT_DIRECTOR_SIGNER;
+  const detectPreset = (val) => {
+    if (!val || val === DEFAULT_DIRECTOR_SIGNER || val === LEGACY_DIRECTOR_SIGNER || val.includes('สุนันทา')) return 'director';
+    if (val === ACTING_BENYAPHA_FULL || val.includes('เบญญาภา')) return 'benyapha';
+    return 'other';
+  };
+
   const [editRunningNumber, setEditRunningNumber] = useState(docItem.runningNumber || '');
   const [editStatus, setEditStatus] = useState(docItem.status || 'pending');
+  const [editSignerPreset, setEditSignerPreset] = useState(() => detectPreset(initialSigner));
+  const [editCustomSigner, setEditCustomSigner] = useState(() => detectPreset(initialSigner) === 'other' ? initialSigner : '');
   const [editSubject, setEditSubject] = useState(docItem.subject || '');
   const [editNote, setEditNote] = useState(docItem.note || '');
   const [returnReason, setReturnReason] = useState(docItem.returnReason || '');
@@ -797,8 +885,16 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
   const handleSave = async () => {
     setSaving(true);
     const parsedNum = parseInt(editRunningNumber, 10);
+    const resolvedSigner =
+      editSignerPreset === 'director'
+        ? DEFAULT_DIRECTOR_SIGNER
+        : editSignerPreset === 'benyapha'
+        ? ACTING_BENYAPHA_FULL
+        : (editCustomSigner.trim() || DEFAULT_DIRECTOR_SIGNER);
+
     const updatedFields = {
       status: editStatus,
+      signerName: resolvedSigner,
       subject: editSubject,
       note: editNote,
       returnReason: returnReason,
@@ -866,9 +962,36 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
               <GlassTextArea value={editSubject} onChange={(e) => setEditSubject(e.target.value)} className="min-h-[90px]" />
            </div>
 
-           <div>
-              <label className="block text-sm font-bold text-slate-300 mb-2 ml-1 flex items-center gap-2"><Building2 size={16}/> หน่วยงาน</label>
-              <CustomSelect value={editDepartment} options={DEPARTMENTS} onChange={setEditDepartment} icon={Building2} />
+           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-bold text-slate-300 mb-2 ml-1 flex items-center gap-2"><Building2 size={16}/> หน่วยงาน</label>
+                <CustomSelect value={editDepartment} options={DEPARTMENTS} onChange={setEditDepartment} icon={Building2} />
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-300 mb-2 ml-1 flex items-center gap-2"><UserCheck size={16} className="text-violet-300"/> ผู้ลงนาม / รักษาราชการแทน</label>
+                <CustomSelect
+                  value={editSignerPreset}
+                  options={[
+                    { value: 'director', label: 'ผอ. นางสุนันทา คงพากเพียร (ปกติ)' },
+                    { value: 'benyapha', label: 'รักษาราชการแทน (นางสาวเบญญาภา ศรีษะเสือ)' },
+                    { value: 'other', label: 'ผู้ลงนามท่านอื่น (ระบุเอง)' },
+                  ]}
+                  onChange={setEditSignerPreset}
+                  icon={UserCheck}
+                />
+                {editSignerPreset === 'benyapha' && (
+                  <p className="text-xs text-violet-300 mt-1.5 ml-1 leading-relaxed">{ACTING_BENYAPHA_FULL}</p>
+                )}
+                {editSignerPreset === 'other' && (
+                  <GlassInput
+                    value={editCustomSigner}
+                    onChange={(e) => setEditCustomSigner(e.target.value)}
+                    placeholder="ระบุชื่อ-ตำแหน่งผู้รักษาราชการแทน..."
+                    className="mt-2"
+                  />
+                )}
+              </div>
            </div>
 
            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -903,6 +1026,8 @@ export default function App() {
   const [department, setDepartment] = useState(DEPARTMENTS[0]);
   const [urgency, setUrgency] = useState('normal');
   const [receiverName, setReceiverName] = useState('');
+  const [signerPreset, setSignerPreset] = useState(() => localStorage.getItem('director_log_signer_preset') || 'director');
+  const [customSigner, setCustomSigner] = useState(() => localStorage.getItem('director_log_custom_signer') || '');
   const [note, setNote] = useState('');
   const [customNextNum, setCustomNextNum] = useState(''); // สำหรับให้ผู้ใช้พิมพ์เปลี่ยนเลขเริ่มต้นเองได้
   const [isEditingNum, setIsEditingNum] = useState(false);
@@ -1141,6 +1266,18 @@ export default function App() {
 
       const trimmedSubject = subject.trim();
       const trimmedNote = note.trim();
+      const activeSignerName =
+        signerPreset === 'director'
+          ? DEFAULT_DIRECTOR_SIGNER
+          : signerPreset === 'benyapha'
+          ? ACTING_BENYAPHA_FULL
+          : (customSigner.trim() || DEFAULT_DIRECTOR_SIGNER);
+
+      localStorage.setItem('director_log_signer_preset', signerPreset);
+      if (signerPreset === 'other' && customSigner.trim()) {
+        localStorage.setItem('director_log_custom_signer', customSigner.trim());
+      }
+
       const manualNum = parseInt(customNextNum, 10);
       const hasManualOverride = isEditingNum && !isNaN(manualNum) && manualNum > 0;
 
@@ -1181,6 +1318,7 @@ export default function App() {
           department,
           urgency,
           receiverName: trimmedName,
+          signerName: activeSignerName,
           note: trimmedNote,
           status: 'pending',
           receivedAt: serverTimestamp(),
@@ -1207,13 +1345,17 @@ export default function App() {
     }
   };
 
-  const handleStatusSelect = async (docItem, newStatus) => {
+  const handleStatusSelect = async (docItem, newStatus, signerOverride) => {
     if (['revision', 'returned', 'cancelled'].includes(newStatus)) {
       setStatusReasonTarget({ doc: docItem, newStatus });
       return;
     }
     try {
-      await updateDoc(doc(db, 'director_submissions', docItem.id), { status: newStatus });
+      const updates = { status: newStatus };
+      if (signerOverride) {
+        updates.signerName = signerOverride;
+      }
+      await updateDoc(doc(db, 'director_submissions', docItem.id), updates);
     } catch (e) {}
   };
 
@@ -1238,8 +1380,8 @@ export default function App() {
     let table = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
       <head><meta charset="UTF-8"></head><body><table>
-      <thead><tr><th>เลขรับ</th><th>วันที่</th><th>เวลา</th><th>ความเร่งด่วน</th><th>เรื่อง</th><th>หน่วยงาน</th><th>ผู้รับ</th><th>หมายเหตุ</th><th>แก้ไข/คืน/ยกเลิก</th><th>สถานะ</th></tr></thead>
-      <tbody>${filteredDocs.map(doc => `<tr><td>="${formatDocNumber(doc)}"</td><td>${fmt(doc.receivedAt)}</td><td>${fmtT(doc.receivedAt)}</td><td>${URGENCY_LEVELS.find(l=>l.id===doc.urgency)?.label}</td><td>${doc.subject}</td><td>${doc.department}</td><td>${doc.receiverName}</td><td>${doc.note||''}</td><td>${doc.returnReason||''}</td><td>${STATUS_LEVELS[doc.status]?.label || 'รอเสนอ'}</td></tr>`).join('')}</tbody>
+      <thead><tr><th>เลขรับ</th><th>วันที่</th><th>เวลา</th><th>ความเร่งด่วน</th><th>เรื่อง</th><th>หน่วยงาน</th><th>ผู้รับ</th><th>ผู้ลงนาม / เสนอต่อ</th><th>หมายเหตุ</th><th>แก้ไข/คืน/ยกเลิก</th><th>สถานะ</th></tr></thead>
+      <tbody>${filteredDocs.map(doc => `<tr><td>="${formatDocNumber(doc)}"</td><td>${fmt(doc.receivedAt)}</td><td>${fmtT(doc.receivedAt)}</td><td>${URGENCY_LEVELS.find(l=>l.id===doc.urgency)?.label}</td><td>${doc.subject}</td><td>${doc.department}</td><td>${doc.receiverName}</td><td>${doc.signerName || DEFAULT_DIRECTOR_SIGNER}</td><td>${doc.note||''}</td><td>${doc.returnReason||''}</td><td>${STATUS_LEVELS[doc.status]?.label || 'รอเสนอ'}</td></tr>`).join('')}</tbody>
       </table></body></html>`;
     const blob = new Blob([table], { type: 'application/vnd.ms-excel' });
     const url = URL.createObjectURL(blob);
@@ -1259,6 +1401,7 @@ export default function App() {
       const matchesTerm =
         (d.subject || '').toLowerCase().includes(term) ||
         (d.department || '').toLowerCase().includes(term) ||
+        (d.signerName || '').toLowerCase().includes(term) ||
         numStr.includes(term) ||
         (d.runningNumber + '').includes(term);
       const matchesDepartment = filterDepartment === 'all' || d.department === filterDepartment;
@@ -1556,6 +1699,57 @@ export default function App() {
                    </div>
 
                    <CustomSelect label="หน่วยงานเจ้าของเรื่อง" value={department} options={DEPARTMENTS} onChange={setDepartment} icon={Building2} />
+
+                   <div>
+                      <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">ผู้ลงนาม / เสนอต่อ (ระบบจำค่าค้างไว้ให้ทั้งวัน)</label>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {SIGNER_PRESETS.map((sp) => {
+                          const active = signerPreset === sp.id;
+                          return (
+                            <button
+                              key={sp.id}
+                              type="button"
+                              onClick={() => {
+                                setSignerPreset(sp.id);
+                                localStorage.setItem('director_log_signer_preset', sp.id);
+                              }}
+                              className={`text-xs py-2.5 px-2 rounded-xl font-bold border transition-all leading-tight ${
+                                active
+                                  ? sp.id === 'director'
+                                    ? 'bg-indigo-600/30 text-indigo-100 border-indigo-400/50 ring-1 ring-indigo-400/20'
+                                    : 'bg-violet-600/30 text-violet-100 border-violet-400/50 ring-1 ring-violet-400/20'
+                                  : 'bg-[#1e293b]/50 text-slate-400 border-white/5 hover:bg-slate-800 hover:text-slate-200'
+                              }`}
+                            >
+                              {sp.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {signerPreset === 'director' && (
+                        <div className="mt-2 px-3 py-2 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-xs text-indigo-200 leading-relaxed flex items-start gap-2">
+                          <UserCheck size={15} className="text-indigo-300 shrink-0 mt-0.5" />
+                          <span>{DEFAULT_DIRECTOR_SIGNER}</span>
+                        </div>
+                      )}
+                      {signerPreset === 'benyapha' && (
+                        <div className="mt-2 px-3 py-2 rounded-xl bg-violet-500/10 border border-violet-500/25 text-xs text-violet-200 leading-relaxed flex items-start gap-2">
+                          <UserCheck size={15} className="text-violet-300 shrink-0 mt-0.5" />
+                          <span>{ACTING_BENYAPHA_FULL}</span>
+                        </div>
+                      )}
+                      {signerPreset === 'other' && (
+                        <GlassInput
+                          value={customSigner}
+                          onChange={(e) => {
+                            setCustomSigner(e.target.value);
+                            localStorage.setItem('director_log_custom_signer', e.target.value);
+                          }}
+                          placeholder="พิมพ์ชื่อ-ตำแหน่งผู้รักษาราชการแทน..."
+                          className="mt-2 text-sm"
+                        />
+                      )}
+                   </div>
 
                    <div>
                       <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">ผู้รับหนังสือ</label>
