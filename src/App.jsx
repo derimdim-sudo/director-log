@@ -16,7 +16,7 @@ import {
   Filter, Download, X, StickyNote,
   ChevronDown, Check, Edit, 
   AlertTriangle, FileText, Eraser,
-  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter, FileWarning, Ban, UserCheck
+  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter, FileWarning, Ban, UserCheck, Calendar
 } from 'lucide-react';
 
 // ------------------------------------------------------------------
@@ -234,6 +234,7 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
   const prompt = `อ่านหนังสือราชการไทย ${pageCount} หน้านี้ ตอบเป็น JSON เท่านั้น:
 {
   "subject": "ข้อความหัวข้อ 'เรื่อง' จากหน้าแรกครบถ้วน (ไม่ใส่คำว่า เรื่อง นำหน้า และห้ามย่อ ...)",
+  "docDate": "วันที่ที่ระบุบนหัวบันทึกข้อความ/หนังสือ (แปลงเป็นเลขอารบิกและเดือนย่อ เช่น '14 ธ.ค. 2569' | แต่ถ้าในกระดาษเว้นวันไว้ เช่น 'วันที่ .... ธันวาคม 2569' หรือไม่มีวันที่ระบุไว้เลย ให้ใส่ค่าว่าง '' เท่านั้น ห้ามเดาวันที่เอง)",
   "department": "เลือก 1 ค่าที่ตรงส่วนราชการที่สุดจาก: ${JSON.stringify(DEPARTMENTS)} (ถ้าเป็นหน่วยงานภายนอกเลือก 'หน่วยงานภายนอก/อื่นๆ')",
   "urgency": "เลือก 1 ค่า: 'normal', 'urgent' (ด่วน), 'very_urgent' (ด่วนมาก), 'most_urgent' (ด่วนที่สุด)",
   "note": "ถ้ามีใบสั่งซื้อ/ตารางพัสดุ: 1-4 รายการให้ระบุชื่อ+จำนวนครบและยอดรวม | 5 รายการขึ้นไปให้ระบุ 3-4 รายการแรก+(รวม X รายการ)และยอดรวม | ถ้าไม่มีใบสั่งซื้อ: สรุปใจความสำคัญสั้นๆ 1 ประโยคว่าขออะไร/ยอดเท่าไร"
@@ -765,8 +766,13 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
           <div className="hidden sm:flex items-center gap-2.5 mb-2 flex-wrap">
             {getUrgencyBadge()}
             <span className="text-sm font-medium text-slate-400 flex items-center gap-1.5">
-              <Clock size={14} className="text-slate-500" /> {formatDate(doc.receivedAt)} • {formatTime(doc.receivedAt)} น.
+              <Clock size={14} className="text-slate-500" /> รับ: {formatDate(doc.receivedAt)} • {formatTime(doc.receivedAt)} น.
             </span>
+            {doc.docDate && (
+              <span className="text-xs sm:text-sm font-semibold text-sky-200 bg-sky-500/15 border border-sky-400/25 px-2.5 py-0.5 rounded-lg flex items-center gap-1.5">
+                <Calendar size={13} className="text-sky-300" /> ลว. {doc.docDate}
+              </span>
+            )}
           </div>
 
           <h3
@@ -792,8 +798,13 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
                 <span className="truncate max-w-[260px]">{formatSignerBadge(doc.signerName)}</span>
               </span>
             )}
+            {doc.docDate && (
+              <span className="flex sm:hidden items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/25 text-sky-200 font-semibold">
+                <Calendar size={12} className="text-sky-300 shrink-0" /> ลว. {doc.docDate}
+              </span>
+            )}
             <span className="flex sm:hidden items-center gap-1 text-slate-400">
-              <Clock size={13} className="text-slate-500 shrink-0" /> {formatDate(doc.receivedAt)} {formatTime(doc.receivedAt)} น.
+              <Clock size={13} className="text-slate-500 shrink-0" /> รับ: {formatDate(doc.receivedAt)} {formatTime(doc.receivedAt)} น.
             </span>
           </div>
 
@@ -875,6 +886,7 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
   const [editSignerPreset, setEditSignerPreset] = useState(() => detectPreset(initialSigner));
   const [editCustomSigner, setEditCustomSigner] = useState(() => detectPreset(initialSigner) === 'other' ? initialSigner : '');
   const [editSubject, setEditSubject] = useState(docItem.subject || '');
+  const [editDocDate, setEditDocDate] = useState(docItem.docDate || '');
   const [editNote, setEditNote] = useState(docItem.note || '');
   const [returnReason, setReturnReason] = useState(docItem.returnReason || '');
   const [editDepartment, setEditDepartment] = useState(docItem.department || DEPARTMENTS[0]);
@@ -896,6 +908,7 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
       status: editStatus,
       signerName: resolvedSigner,
       subject: editSubject,
+      docDate: editDocDate.trim(),
       note: editNote,
       returnReason: returnReason,
       department: editDepartment,
@@ -957,9 +970,20 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
               </div>
            </div>
 
-           <div>
-              <label className="block text-sm font-bold text-slate-300 mb-2 ml-1 flex items-center gap-2"><FileText size={16}/> เรื่อง</label>
-              <GlassTextArea value={editSubject} onChange={(e) => setEditSubject(e.target.value)} className="min-h-[90px]" />
+           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-sm font-bold text-slate-300 mb-2 ml-1 flex items-center gap-2"><FileText size={16}/> เรื่อง</label>
+                <GlassTextArea value={editSubject} onChange={(e) => setEditSubject(e.target.value)} className="min-h-[90px]" />
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-slate-300 mb-2 ml-1 flex items-center gap-2"><Calendar size={16} className="text-sky-300"/> ลงวันที่ในหนังสือ</label>
+                <GlassInput
+                  value={editDocDate}
+                  onChange={(e) => setEditDocDate(e.target.value)}
+                  placeholder="เว้นว่างหากไม่มีวันที่..."
+                />
+                <p className="text-xs text-slate-400 mt-1.5 ml-1">เช่น 14 ธ.ค. 2569 (ไม่มีให้เว้นว่าง)</p>
+              </div>
            </div>
 
            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1023,6 +1047,7 @@ export default function App() {
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [subject, setSubject] = useState('');
+  const [docDate, setDocDate] = useState('');
   const [department, setDepartment] = useState(DEPARTMENTS[0]);
   const [urgency, setUrgency] = useState('normal');
   const [receiverName, setReceiverName] = useState('');
@@ -1230,6 +1255,11 @@ export default function App() {
       if (result.subject) {
         setSubject(result.subject.trim());
       }
+      if (typeof result.docDate === 'string') {
+        const cleanedDate = result.docDate.trim();
+        // หากในกระดาษมีจุดไข่ปลา ... หรือขีดเว้นว่าง ไม่ต้องนำมาใส่
+        setDocDate(cleanedDate.includes('..') || cleanedDate === '-' ? '' : cleanedDate);
+      }
       if (result.department && DEPARTMENTS.includes(result.department)) {
         setDepartment(result.department);
       } else if (result.department) {
@@ -1315,6 +1345,7 @@ export default function App() {
       localStorage.setItem('director_book_log_receivers', JSON.stringify(updatedRecs));
 
       const trimmedSubject = subject.trim();
+      const trimmedDocDate = docDate.trim();
       const trimmedNote = note.trim();
       const activeSignerName =
         signerPreset === 'director'
@@ -1365,6 +1396,7 @@ export default function App() {
           calendarYear: CURRENT_YEAR_BE,
           displayNumber: disp,
           subject: trimmedSubject,
+          docDate: trimmedDocDate,
           department,
           urgency,
           receiverName: trimmedName,
@@ -1379,6 +1411,7 @@ export default function App() {
       });
 
       setSubject('');
+      setDocDate('');
       setUrgency('normal');
       setNote('');
       setScannedPages([]);
@@ -1448,8 +1481,8 @@ export default function App() {
     let table = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
       <head><meta charset="UTF-8"></head><body><table>
-      <thead><tr><th>เลขรับ</th><th>วันที่</th><th>เวลา</th><th>ความเร่งด่วน</th><th>เรื่อง</th><th>หน่วยงาน</th><th>ผู้รับ</th><th>ผู้ลงนาม / เสนอต่อ</th><th>หมายเหตุ</th><th>แก้ไข/คืน/ยกเลิก</th><th>สถานะ</th></tr></thead>
-      <tbody>${filteredDocs.map(doc => `<tr><td>="${formatDocNumber(doc)}"</td><td>${fmt(doc.receivedAt)}</td><td>${fmtT(doc.receivedAt)}</td><td>${URGENCY_LEVELS.find(l=>l.id===doc.urgency)?.label}</td><td>${doc.subject}</td><td>${doc.department}</td><td>${doc.receiverName}</td><td>${doc.signerName || DEFAULT_DIRECTOR_SIGNER}</td><td>${doc.note||''}</td><td>${doc.returnReason||''}</td><td>${STATUS_LEVELS[doc.status]?.label || 'รอเสนอ'}</td></tr>`).join('')}</tbody>
+      <thead><tr><th>เลขรับ</th><th>วันที่ลงรับ</th><th>เวลา</th><th>ลงวันที่ (ในหนังสือ)</th><th>ความเร่งด่วน</th><th>เรื่อง</th><th>หน่วยงาน</th><th>ผู้รับ</th><th>ผู้ลงนาม / เสนอต่อ</th><th>หมายเหตุ</th><th>แก้ไข/คืน/ยกเลิก</th><th>สถานะ</th></tr></thead>
+      <tbody>${filteredDocs.map(doc => `<tr><td>="${formatDocNumber(doc)}"</td><td>${fmt(doc.receivedAt)}</td><td>${fmtT(doc.receivedAt)}</td><td>${doc.docDate||'-'}</td><td>${URGENCY_LEVELS.find(l=>l.id===doc.urgency)?.label}</td><td>${doc.subject}</td><td>${doc.department}</td><td>${doc.receiverName}</td><td>${doc.signerName || DEFAULT_DIRECTOR_SIGNER}</td><td>${doc.note||''}</td><td>${doc.returnReason||''}</td><td>${STATUS_LEVELS[doc.status]?.label || 'รอเสนอ'}</td></tr>`).join('')}</tbody>
       </table></body></html>`;
     const blob = new Blob([table], { type: 'application/vnd.ms-excel' });
     const url = URL.createObjectURL(blob);
@@ -1475,6 +1508,7 @@ export default function App() {
         numStr.includes(term) ||
         (d.runningNumber + '').includes(term) ||
         (d.subject || '').toLowerCase().includes(term) ||
+        (d.docDate || '').toLowerCase().includes(term) ||
         (d.note || '').toLowerCase().includes(term) ||
         (d.returnReason || '').toLowerCase().includes(term) ||
         (d.receiverName || '').toLowerCase().includes(term) ||
@@ -1775,6 +1809,29 @@ export default function App() {
                    <div>
                       <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">เรื่อง</label>
                       <GlassTextArea value={subject} onChange={e=>setSubject(e.target.value)} placeholder="ระบุชื่อเรื่อง หรือกดถ่ายรูปด้านบน..." className="h-20" />
+                   </div>
+
+                   <div>
+                      <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">ลงวันที่ในบันทึกข้อความ (ถ้าไม่มีเว้นว่างไว้)</label>
+                      <div className="relative group">
+                        <GlassInput
+                          value={docDate}
+                          onChange={e=>setDocDate(e.target.value)}
+                          placeholder="เช่น 14 ธ.ค. 2569 (หากในบันทึกไม่มีวันที่ให้เว้นว่าง)"
+                          className="pl-10 text-sm sm:text-base"
+                        />
+                        <Calendar size={18} className="absolute left-3.5 top-3.5 text-sky-400/80 group-focus-within:text-sky-300 transition-colors"/>
+                        {docDate && (
+                          <button
+                            type="button"
+                            onClick={() => setDocDate('')}
+                            className="absolute right-3 top-3.5 text-slate-500 hover:text-slate-300"
+                            title="ล้างวันที่"
+                          >
+                            <X size={16} />
+                          </button>
+                        )}
+                      </div>
                    </div>
 
                    <CustomSelect label="หน่วยงานเจ้าของเรื่อง" value={department} options={DEPARTMENTS} onChange={setDepartment} icon={Building2} />
