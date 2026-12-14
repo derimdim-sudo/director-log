@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { initializeApp } from 'firebase/app';
 import { 
   initializeFirestore, collection, addDoc, query, onSnapshot, serverTimestamp, 
-  deleteDoc, doc, updateDoc, limit, orderBy, where, runTransaction, getDocs, increment 
+  deleteDoc, doc, updateDoc, limit, orderBy, where, runTransaction, getDocs, increment, writeBatch 
 } from 'firebase/firestore';
 import { 
   getAuth, 
@@ -16,7 +16,7 @@ import {
   Filter, Download, X, StickyNote,
   ChevronDown, Check, Edit, 
   AlertTriangle, FileText, Eraser,
-  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter, FileWarning, Ban, UserCheck, Calendar
+  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter, FileWarning, Ban, UserCheck, Calendar, ListChecks, Square
 } from 'lucide-react';
 
 // ------------------------------------------------------------------
@@ -709,8 +709,8 @@ const StatusReasonModal = ({ target, onClose, onConfirm }) => {
   );
 };
 
-// 🔥 Document Card (Responsive: ไม่เบียดบนจอมือถือ และมีปุ่มย่อ-ขยายเมื่อรายการสั่งซื้อยาว)
-const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDelete }) => {
+// 🔥 Document Card (Responsive: ไม่เบียดบนจอมือถือ + รองรับโหมดติ๊กเลือกหลายรายการ)
+const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDelete, selectionMode, isSelected, onToggleSelect }) => {
   const [noteExpanded, setNoteExpanded] = useState(false);
   const statusConfig = STATUS_LEVELS[doc.status] || STATUS_LEVELS['pending'];
   const urgencyStyle = URGENCY_LEVELS.find(u => u.id === doc.urgency);
@@ -729,24 +729,57 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
   const [mainNum, fyPart] = docNumText.includes('/') ? docNumText.split('/') : [docNumText, ''];
 
   return (
-    <div className="group relative bg-[#1e293b]/45 hover:bg-[#1e293b]/75 rounded-2xl border border-white/[0.08] p-4 sm:p-5 transition-all duration-200 hover:border-indigo-500/30 hover:shadow-lg flex flex-col sm:flex-row gap-3.5 sm:gap-5">
-      <div className={`absolute left-0 top-3 bottom-3 w-1 rounded-r-full ${urgencyStyle?.color.split(' ')[0].replace('/40','').replace('/15','') || 'bg-slate-600'}`}></div>
+    <div
+      onClick={selectionMode ? () => onToggleSelect(doc.id) : undefined}
+      className={`group relative rounded-2xl border p-4 sm:p-5 transition-all duration-200 flex flex-col sm:flex-row gap-3.5 sm:gap-4 ${
+        selectionMode ? 'cursor-pointer select-none' : ''
+      } ${
+        isSelected
+          ? 'bg-indigo-950/60 border-indigo-400/70 ring-1 ring-indigo-400/40 shadow-[0_0_22px_rgba(99,102,241,0.2)]'
+          : 'bg-[#1e293b]/45 hover:bg-[#1e293b]/75 border-white/[0.08] hover:border-indigo-500/30 hover:shadow-lg'
+      }`}
+    >
+      <div className={`absolute left-0 top-3 bottom-3 w-1 rounded-r-full ${isSelected ? 'bg-indigo-400' : (urgencyStyle?.color.split(' ')[0].replace('/40','').replace('/15','') || 'bg-slate-600')}`}></div>
 
-      {/* แถวบนเฉพาะจอมือถือ: เลขรับ + ความเร่งด่วน + สถานะ อยู่ในบรรทัดเดียวกัน ไม่เบียดเนื้อหา */}
+      {/* ช่องติ๊กเลือกสำหรับจอแท็บเล็ตและคอม (เมื่อเปิดโหมดเลือกหลายรายการ) */}
+      {selectionMode && (
+        <div className="hidden sm:flex items-center justify-center pl-1 shrink-0">
+          <div className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center transition-all ${
+            isSelected
+              ? 'bg-indigo-500 border-indigo-400 text-white shadow-md shadow-indigo-500/30 scale-105'
+              : 'bg-slate-900/70 border-slate-600 text-transparent group-hover:border-indigo-400/60'
+          }`}>
+            <Check size={17} strokeWidth={3} />
+          </div>
+        </div>
+      )}
+
+      {/* แถวบนเฉพาะจอมือถือ: ช่องติ๊ก (ถ้าเปิดโหมดเลือก) + เลขรับ + ความเร่งด่วน + สถานะ */}
       <div className="flex sm:hidden items-center justify-between gap-2 pl-1">
         <div className="flex items-center gap-2.5">
+          {selectionMode && (
+            <div className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center shrink-0 transition-all ${
+              isSelected
+                ? 'bg-indigo-500 border-indigo-400 text-white shadow-md shadow-indigo-500/30'
+                : 'bg-slate-900/70 border-slate-500 text-transparent'
+            }`}>
+              <Check size={15} strokeWidth={3} />
+            </div>
+          )}
           <div className="flex items-baseline gap-0.5 px-3 py-1 bg-slate-900/80 rounded-xl border border-white/10">
             <span className={`text-xl font-extrabold ${statusConfig.titleColor} leading-none`}>{mainNum}</span>
             {fyPart && <span className="text-xs font-bold text-slate-400 leading-none">/{fyPart}</span>}
           </div>
           {getUrgencyBadge()}
         </div>
-        <StatusBadgeMenu
-          currentStatus={doc.status}
-          currentSigner={doc.signerName}
-          onSelectStatus={(newStatus, signerOverride) => onStatusSelect(doc, newStatus, signerOverride)}
-          compact
-        />
+        <div onClick={(e) => selectionMode && e.stopPropagation()}>
+          <StatusBadgeMenu
+            currentStatus={doc.status}
+            currentSigner={doc.signerName}
+            onSelectStatus={(newStatus, signerOverride) => onStatusSelect(doc, newStatus, signerOverride)}
+            compact
+          />
+        </div>
       </div>
       
       {/* กล่องเลขรับ .../70 (สำหรับจอแท็บเล็ตและคอม) */}
@@ -779,7 +812,11 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
           </div>
 
           <h3
-            onClick={() => setDetailDoc(doc)}
+            onClick={(e) => {
+              if (selectionMode) return;
+              e.stopPropagation();
+              setDetailDoc(doc);
+            }}
             className={`text-base sm:text-lg font-bold mb-2 leading-snug cursor-pointer hover:text-white transition-colors line-clamp-3 sm:line-clamp-2 ${statusConfig.titleColor}`}
           >
             {doc.subject}
@@ -845,31 +882,38 @@ const DocumentCard = React.memo(({ doc, setDetailDoc, onStatusSelect, handleDele
           )}
 
           {/* แถวล่างเฉพาะจอมือถือ: ปุ่มแก้ไข & ลบ แยกชัดเจนกดง่าย */}
-          <div className="flex sm:hidden items-center justify-end gap-2 mt-3 pt-2.5 border-t border-white/[0.06]">
-            <button
-              type="button"
-              onClick={() => setDetailDoc(doc)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-300 bg-slate-800/70 hover:bg-slate-700 rounded-lg border border-white/5"
-            >
-              <Edit size={14}/> แก้ไข
-            </button>
-            <DeleteButton onDelete={() => handleDelete(doc.id)}/>
-          </div>
+          {!selectionMode && (
+            <div className="flex sm:hidden items-center justify-end gap-2 mt-3 pt-2.5 border-t border-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => setDetailDoc(doc)}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-300 bg-slate-800/70 hover:bg-slate-700 rounded-lg border border-white/5"
+              >
+                <Edit size={14}/> แก้ไข
+              </button>
+              <DeleteButton onDelete={() => handleDelete(doc.id)}/>
+            </div>
+          )}
       </div>
 
       {/* ปุ่มสถานะ & จัดการ (เฉพาะจอแท็บเล็ตและคอม) */}
-      <div className="hidden sm:flex flex-col justify-between items-end pl-4 border-l border-white/[0.06] shrink-0">
+      <div
+        onClick={(e) => selectionMode && e.stopPropagation()}
+        className="hidden sm:flex flex-col justify-between items-end pl-4 border-l border-white/[0.06] shrink-0"
+      >
           <StatusBadgeMenu
             currentStatus={doc.status}
             currentSigner={doc.signerName}
             onSelectStatus={(newStatus, signerOverride) => onStatusSelect(doc, newStatus, signerOverride)}
           />
-          <div className="flex gap-1 opacity-80 group-hover:opacity-100 transition-opacity mt-2">
-            <button onClick={() => setDetailDoc(doc)} className="p-2 text-slate-400 hover:text-slate-100 hover:bg-white/10 rounded-lg transition-colors" title="แก้ไขรายละเอียด">
-              <Edit size={17}/>
-            </button>
-            <DeleteButton onDelete={() => handleDelete(doc.id)}/>
-          </div>
+          {!selectionMode && (
+            <div className="flex gap-1 opacity-80 group-hover:opacity-100 transition-opacity mt-2">
+              <button onClick={() => setDetailDoc(doc)} className="p-2 text-slate-400 hover:text-slate-100 hover:bg-white/10 rounded-lg transition-colors" title="แก้ไขรายละเอียด">
+                <Edit size={17}/>
+              </button>
+              <DeleteButton onDelete={() => handleDelete(doc.id)}/>
+            </div>
+          )}
       </div>
     </div>
   );
@@ -1077,6 +1121,12 @@ export default function App() {
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [detailDoc, setDetailDoc] = useState(null);
   const [statusReasonTarget, setStatusReasonTarget] = useState(null); // { doc, newStatus }
+
+  // ☑️ โหมดเลือกหลายรายการ (Bulk Status Update) สำหรับติ๊ก "เซ็นแล้ว" ทีละหลายๆ ฉบับรวดเดียว
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkUpdating, setBulkUpdating] = useState(false);
+  const [bulkToast, setBulkToast] = useState('');
 
   // 🤖 AI Camera / OCR States (รองรับสแกนหลายหน้าต่อเนื่อง)
   const [geminiKey, setGeminiKey] = useState(() => import.meta.env.VITE_GEMINI_API_KEY || localStorage.getItem('director_log_gemini_key') || '');
@@ -1571,6 +1621,86 @@ export default function App() {
   const visibleDocs = useMemo(() => {
     return filteredDocs.slice(0, displayLimit);
   }, [filteredDocs, displayLimit]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const pendingVisibleIds = useMemo(
+    () => visibleDocs.filter(d => !d.status || d.status === 'pending').map(d => d.id),
+    [visibleDocs]
+  );
+
+  const handleToggleSelect = (docId) => {
+    setSelectedIds(prev =>
+      prev.includes(docId) ? prev.filter(id => id !== docId) : [...prev, docId]
+    );
+  };
+
+  const handleExitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedIds([]);
+  };
+
+  const handleSelectAllPendingVisible = () => {
+    const allPendingSelected =
+      pendingVisibleIds.length > 0 && pendingVisibleIds.every(id => selectedSet.has(id));
+    if (allPendingSelected) {
+      setSelectedIds(prev => prev.filter(id => !pendingVisibleIds.includes(id)));
+    } else {
+      setSelectedIds(prev => Array.from(new Set([...prev, ...pendingVisibleIds])));
+    }
+  };
+
+  const handleSelectAllVisible = () => {
+    const visIds = visibleDocs.map(d => d.id);
+    const allVisSelected = visIds.length > 0 && visIds.every(id => selectedSet.has(id));
+    if (allVisSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(visIds);
+    }
+  };
+
+  const handleBulkStatusUpdate = async (newStatus, signerOverride) => {
+    if (selectedIds.length === 0 || bulkUpdating) return;
+    setBulkUpdating(true);
+    try {
+      const updates = { status: newStatus };
+      if (signerOverride) {
+        updates.signerName = signerOverride;
+      }
+
+      // แบ่งบันทึกเป็นชุดละ 400 รายการด้วย Firestore writeBatch (เร็วเสี้ยววินาที)
+      const idsToUpdate = [...selectedIds];
+      const chunkSize = 400;
+      for (let i = 0; i < idsToUpdate.length; i += chunkSize) {
+        const chunk = idsToUpdate.slice(i, i + chunkSize);
+        const batch = writeBatch(db);
+        chunk.forEach(id => {
+          batch.update(doc(db, 'director_submissions', id), updates);
+        });
+        await batch.commit();
+      }
+
+      const updatedIdSet = new Set(idsToUpdate);
+      setDocuments(prev => prev.map(d => updatedIdSet.has(d.id) ? { ...d, ...updates } : d));
+      if (allHistoryDocs) {
+        setAllHistoryDocs(prev => prev ? prev.map(d => updatedIdSet.has(d.id) ? { ...d, ...updates } : d) : prev);
+      }
+
+      const statusLabel =
+        newStatus === 'signed' && signerOverride === ACTING_BENYAPHA_FULL
+          ? 'เซ็นแทน (รก.ผอ.เบญญาภา)'
+          : (STATUS_LEVELS[newStatus]?.label || newStatus);
+
+      setBulkToast(`✅ อัปเดต ${idsToUpdate.length} รายการ เป็น "${statusLabel}" เรียบร้อย!`);
+      setTimeout(() => setBulkToast(''), 4000);
+      setSelectedIds([]);
+      setSelectionMode(false);
+    } catch (err) {
+      alert("อัปเดตหลายรายการไม่สำเร็จ: " + err.message);
+    } finally {
+      setBulkUpdating(false);
+    }
+  };
 
   return (
     <>
@@ -2088,11 +2218,32 @@ export default function App() {
                     />
                   </div>
 
+                  {/* ปุ่มเปิดโหมดติ๊กเลือกหลายรายการ (ทั้งมือถือและคอม) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectionMode) {
+                        handleExitSelectionMode();
+                      } else {
+                        setSelectionMode(true);
+                      }
+                    }}
+                    className={`flex items-center gap-1.5 px-3.5 py-3 rounded-xl border text-xs sm:text-sm font-bold shrink-0 transition-all ${
+                      selectionMode
+                        ? 'bg-emerald-600 text-white border-emerald-400 shadow-lg shadow-emerald-950/50'
+                        : 'bg-slate-900/60 hover:bg-slate-800 border-slate-700/70 text-emerald-300'
+                    }`}
+                    title="เลือกหลายรายการเพื่อเปลี่ยนสถานะพร้อมกัน"
+                  >
+                    <ListChecks size={18} />
+                    <span>{selectionMode ? `เลือกอยู่ (${selectedIds.length})` : 'เลือกหลายอัน'}</span>
+                  </button>
+
                   {/* ปุ่มเปิด-ปิดตัวกรองบนจอมือถือ */}
                   <button
                     type="button"
                     onClick={() => setShowMobileFilters(!showMobileFilters)}
-                    className={`md:hidden flex items-center gap-1.5 px-3.5 py-3 rounded-xl border text-xs font-bold shrink-0 transition-all ${(filterDate || filterDepartment !== 'all' || filterStatus !== 'all' || showMobileFilters) ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-200' : 'bg-slate-900/60 border-slate-700/70 text-slate-300'}`}
+                    className={`md:hidden flex items-center gap-1.5 px-3 py-3 rounded-xl border text-xs font-bold shrink-0 transition-all ${(filterDate || filterDepartment !== 'all' || filterStatus !== 'all' || showMobileFilters) ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-200' : 'bg-slate-900/60 border-slate-700/70 text-slate-300'}`}
                   >
                     <ListFilter size={17} />
                     <span>ตัวกรอง</span>
@@ -2165,9 +2316,56 @@ export default function App() {
                     )}
                   </div>
                 )}
+
+                {/* ☑️ แถบช่วยเลือกด่วนเมื่อเปิดโหมด "เลือกหลายอัน" */}
+                {selectionMode && (
+                  <div className="pt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] mt-2.5 animate-in fade-in slide-in-from-top-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs sm:text-sm font-bold text-indigo-200">
+                        แตะที่รายการเพื่อติ๊กเลือก ({selectedIds.length} รายการ)
+                      </span>
+                      {pendingVisibleIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleSelectAllPendingVisible}
+                          className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-xs font-bold transition-all"
+                        >
+                          {pendingVisibleIds.every(id => selectedSet.has(id))
+                            ? `ยกเลิก "รอเสนอ" (${pendingVisibleIds.length})`
+                            : `เลือก "รอเสนอ" ทั้งหมดในหน้านี้ (${pendingVisibleIds.length})`}
+                        </button>
+                      )}
+                      {visibleDocs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleSelectAllVisible}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 text-xs font-bold transition-all"
+                        >
+                          {visibleDocs.every(d => selectedSet.has(d.id))
+                            ? 'ล้างที่เลือกทั้งหมด'
+                            : `เลือกทั้งหน้านี้ (${visibleDocs.length})`}
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleExitSelectionMode}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white hover:bg-white/5 transition-all flex items-center gap-1"
+                    >
+                      <X size={14} /> ปิดโหมดเลือก
+                    </button>
+                  </div>
+                )}
              </div>
 
-             <div className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-3 sm:space-y-3.5 pb-8 lg:pb-24 custom-scrollbar min-h-0">
+             <div className={`flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-3 sm:space-y-3.5 ${selectionMode ? 'pb-40 lg:pb-36' : 'pb-8 lg:pb-24'} custom-scrollbar min-h-0`}>
+                {bulkToast && (
+                  <div className="px-4 py-3 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg animate-in fade-in slide-in-from-top-1">
+                    <CheckCircle size={18} className="text-emerald-300 shrink-0" />
+                    <span>{bulkToast}</span>
+                  </div>
+                )}
                 {loadingHistory && (
                   <div className="px-4 py-2.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 text-xs sm:text-sm font-bold flex items-center justify-center gap-2">
                     <Loader2 size={16} className="animate-spin text-indigo-400" />
@@ -2213,6 +2411,9 @@ export default function App() {
                         setDetailDoc={setDetailDoc} 
                         onStatusSelect={handleStatusSelect} 
                         handleDelete={handleDelete}
+                        selectionMode={selectionMode}
+                        isSelected={selectedSet.has(doc.id)}
+                        onToggleSelect={handleToggleSelect}
                       />
                     ))}
 
@@ -2243,6 +2444,71 @@ export default function App() {
                   </>
                 )}
              </div>
+
+             {/* 🚀 แถบเครื่องมือลอยด้านล่างเมื่อเลือกหลายรายการ: กด "เซ็นแล้ว" รวดเดียวจบ! */}
+             {selectionMode && (
+               <div className="absolute bottom-3 left-3 right-3 sm:left-6 sm:right-6 z-40 bg-[#1e293b]/95 backdrop-blur-xl border-2 border-indigo-500/50 rounded-2xl p-3 sm:p-4 shadow-[0_15px_45px_rgba(0,0,0,0.85)] animate-in fade-in slide-in-from-bottom-2">
+                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                   <div className="flex items-center justify-between sm:justify-start gap-2">
+                     <span className="text-xs sm:text-sm font-extrabold text-white flex items-center gap-2">
+                       <span className="px-2.5 py-0.5 rounded-lg bg-indigo-600 text-white">
+                         {selectedIds.length}
+                       </span>
+                       <span>รายการที่เลือก</span>
+                     </span>
+                     {selectedIds.length > 0 && (
+                       <button
+                         type="button"
+                         onClick={() => setSelectedIds([])}
+                         className="text-xs font-bold text-slate-400 hover:text-slate-200 underline"
+                       >
+                         ล้างที่เลือก
+                       </button>
+                     )}
+                   </div>
+
+                   <div className="flex flex-wrap items-center gap-2">
+                     <button
+                       type="button"
+                       disabled={selectedIds.length === 0 || bulkUpdating}
+                       onClick={() => handleBulkStatusUpdate('signed', DEFAULT_DIRECTOR_SIGNER)}
+                       className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:pointer-events-none text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-950/50 active:scale-95 transition-all"
+                     >
+                       {bulkUpdating ? <Loader2 size={16} className="animate-spin" /> : <CheckSquare size={16} />}
+                       <span>เซ็นแล้ว (ผอ.สุนันทา)</span>
+                     </button>
+
+                     <button
+                       type="button"
+                       disabled={selectedIds.length === 0 || bulkUpdating}
+                       onClick={() => handleBulkStatusUpdate('signed', ACTING_BENYAPHA_FULL)}
+                       className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:pointer-events-none text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-lg shadow-violet-950/50 active:scale-95 transition-all"
+                     >
+                       <UserCheck size={16} />
+                       <span>เซ็นแทน (ผอ.เบญญาภา)</span>
+                     </button>
+
+                     <button
+                       type="button"
+                       disabled={selectedIds.length === 0 || bulkUpdating}
+                       onClick={() => handleBulkStatusUpdate('pending')}
+                       className="px-3 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 disabled:opacity-40 disabled:pointer-events-none text-amber-200 text-xs sm:text-sm font-bold flex items-center justify-center gap-1 active:scale-95 transition-all"
+                     >
+                       <Clock size={15} />
+                       <span>รอเสนอ</span>
+                     </button>
+
+                     <button
+                       type="button"
+                       onClick={handleExitSelectionMode}
+                       className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-300 text-xs sm:text-sm font-bold transition-all"
+                     >
+                       ยกเลิก
+                     </button>
+                   </div>
+                 </div>
+               </div>
+             )}
           </div>
         </div>
 
