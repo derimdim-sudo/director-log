@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { initializeApp } from 'firebase/app';
 import { 
-  getFirestore, collection, addDoc, query, onSnapshot, serverTimestamp, 
-  deleteDoc, doc, updateDoc, limit, orderBy, where, runTransaction, getDocs 
+  initializeFirestore, collection, addDoc, query, onSnapshot, serverTimestamp, 
+  deleteDoc, doc, updateDoc, limit, orderBy, where, runTransaction, getDocs, increment 
 } from 'firebase/firestore';
 import { 
   getAuth, 
@@ -34,7 +34,10 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
+// ⚡ เปิดโหมด Auto-Detect Long Polling แก้ปัญหาเน็ตมือถือ 4G/5G และ Wi-Fi หน่วยงานค้างเวลากดบันทึก Transaction
+const db = initializeFirestore(app, {
+  experimentalAutoDetectLongPolling: true,
+});
 
 // --- Constants ---
 const DEPARTMENTS = [
@@ -1057,9 +1060,11 @@ export default function App() {
   const [customNextNum, setCustomNextNum] = useState(''); // สำหรับให้ผู้ใช้พิมพ์เปลี่ยนเลขเริ่มต้นเองได้
   const [isEditingNum, setIsEditingNum] = useState(false);
   const [counterLastNum, setCounterLastNum] = useState(0); // ตัวนับคิวกลางจาก Firestore กันเลขซ้ำเวลาใช้พร้อมกันหลายคน
-  const [lastAssignedBadge, setLastAssignedBadge] = useState(null); // { displayNum, subject } แจ้งเลขที่ได้จริงหลังบันทึก
+  const [lastAssignedBadge, setLastAssignedBadge] = useState(null); // { displayNum, subject, docDate } แจ้งเลขที่ได้จริงหลังบันทึก
+  const [successOverlay, setSuccessOverlay] = useState(null); // { displayNum, nextDisplayNum, subject, docDate } ป๊อปอัปตัวใหญ่ชัดเจนกลางจอ
 
   const [submitting, setSubmitting] = useState(false);
+  const submittingLockRef = useRef(false); // ป้องกันการกดปุ่มซ้ำเบิ้ลในเสี้ยววินาทีเดียวกัน 100%
   const [showSuccess, setShowSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [savedReceivers, setSavedReceivers] = useState([]);
@@ -1138,10 +1143,11 @@ export default function App() {
         orderBy('receivedAt', 'desc')
       );
     } else {
+      // โหลดสดเฉพาะ 50 รายการล่าสุดเพื่อให้ซิงค์ไวสุดๆ ไม่หน่วงเครื่อง (ส่วนรายการเก่ามีระบบดึงอัตโนมัติเวลาค้นหา)
       q = query(
         collection(db, 'director_submissions'), 
         orderBy('receivedAt', 'desc'), 
-        limit(120)
+        limit(50)
       );
     }
 
@@ -1332,11 +1338,13 @@ export default function App() {
   };
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
+    if (e) e.preventDefault();
+    if (submittingLockRef.current || submitting) return;
     setErrorMsg(''); 
     if (!subject.trim()) { setErrorMsg("⚠️ กรุณาระบุชื่อเรื่อง"); return; }
     if (!receiverName.trim()) { setErrorMsg("⚠️ กรุณาระบุชื่อผู้รับ"); return; }
     
+    submittingLockRef.current = true;
     setSubmitting(true);
     try {
       const trimmedName = receiverName.trim();
@@ -1362,7 +1370,7 @@ export default function App() {
       const manualNum = parseInt(customNextNum, 10);
       const hasManualOverride = isEditingNum && !isNaN(manualNum) && manualNum > 0;
 
-      // বর্তমানค่าสูงสุดที่หน้าจอรู้ เอาไว้เป็นฐานขั้นต่ำเผื่อปีใหม่ยังไม่มีตัวนับ
+      // ค่าสูงสุดที่หน้าจอรู้ เอาไว้เป็นฐานขั้นต่ำเผื่อปีใหม่ยังไม่มีตัวนับ
       const currentYearDocs = documents.filter(d => getDocYearBE(d) === CURRENT_YEAR_BE);
       const localMax = currentYearDocs.length > 0
         ? Math.max(...currentYearDocs.map(d => Number(d.runningNumber) || 0))
@@ -1372,19 +1380,19 @@ export default function App() {
       const counterRef = doc(db, 'director_counters', `year_${CURRENT_YEAR_BE}`);
       const newDocRef = doc(collection(db, 'director_submissions'));
 
-      const assignedDisplayNum = await runTransaction(db, async (transaction) => {
+      const { assignedNum, assignedDisplayNum } = await runTransaction(db, async (transaction) => {
         const counterSnap = await transaction.get(counterRef);
         const dbLast = counterSnap.exists() ? (Number(counterSnap.data()?.lastNumber) || 0) : 0;
-        const baseLast = Math.max(dbLast, localMax);
+        const baseLast = Math.max(dbLast, localMax, counterLastNum);
 
         // ถ้าผู้ใช้ไม่ได้ตั้งใจพิมพ์เลขเอง ระบบจะหยิบคิวถัดไปจากฐานข้อมูลล่าสุดเสมอ
-        const assignedNum = hasManualOverride ? manualNum : (baseLast + 1);
-        const disp = `${assignedNum}/${CURRENT_YEAR_SHORT}`;
+        const nextNum = hasManualOverride ? manualNum : (baseLast + 1);
+        const disp = `${nextNum}/${CURRENT_YEAR_SHORT}`;
 
         transaction.set(
           counterRef,
           {
-            lastNumber: Math.max(baseLast, assignedNum),
+            lastNumber: Math.max(baseLast, nextNum),
             calendarYear: CURRENT_YEAR_BE,
             updatedAt: serverTimestamp(),
           },
@@ -1392,7 +1400,7 @@ export default function App() {
         );
 
         transaction.set(newDocRef, {
-          runningNumber: assignedNum,
+          runningNumber: nextNum,
           calendarYear: CURRENT_YEAR_BE,
           displayNumber: disp,
           subject: trimmedSubject,
@@ -1407,8 +1415,37 @@ export default function App() {
           submittedBy: user?.uid || 'staff',
         });
 
-        return disp;
+        return { assignedNum: nextNum, assignedDisplayNum: disp };
       });
+
+      // ⚡ อัปเดตเลขรับถัดไป + แสดงรายการใหม่บนหน้าจอทันที (0 วินาที ไม่ต้องรอ Firestore ส่ง Snapshot ย้อนกลับมา)
+      const optimisticDoc = {
+        id: newDocRef.id,
+        runningNumber: assignedNum,
+        calendarYear: CURRENT_YEAR_BE,
+        displayNumber: assignedDisplayNum,
+        subject: trimmedSubject,
+        docDate: trimmedDocDate,
+        department,
+        urgency,
+        receiverName: trimmedName,
+        signerName: activeSignerName,
+        note: trimmedNote,
+        status: 'pending',
+        receivedAt: new Date(),
+        submittedBy: user?.uid || 'staff',
+      };
+
+      setCounterLastNum(prev => Math.max(prev, assignedNum));
+      setDocuments(prev => prev.some(d => d.id === newDocRef.id) ? prev : [optimisticDoc, ...prev]);
+      if (allHistoryDocs) {
+        setAllHistoryDocs(prev => prev && !prev.some(d => d.id === newDocRef.id) ? [optimisticDoc, ...prev] : prev);
+      }
+
+      // สั่นเตือนเบาๆ บนมือถือเมื่อออกเลขสำเร็จ (ถ้าระบบรองรับ)
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        try { navigator.vibrate(40); } catch (e) {}
+      }
 
       setSubject('');
       setDocDate('');
@@ -1418,12 +1455,25 @@ export default function App() {
       setHasAnalyzedCurrentPages(false);
       setCustomNextNum('');
       setIsEditingNum(false);
-      setLastAssignedBadge({ displayNum: assignedDisplayNum, subject: trimmedSubject });
+
+      const nextAfterThis = `${Math.max(counterLastNum, localMax, assignedNum) + 1}/${CURRENT_YEAR_SHORT}`;
+      setLastAssignedBadge({
+        displayNum: assignedDisplayNum,
+        subject: trimmedSubject,
+        docDate: trimmedDocDate,
+      });
+      setSuccessOverlay({
+        displayNum: assignedDisplayNum,
+        nextDisplayNum: nextAfterThis,
+        subject: trimmedSubject,
+        docDate: trimmedDocDate,
+      });
       setShowSuccess(true);
       setTimeout(() => setShowSuccess(false), 6000);
     } catch (err) {
       setErrorMsg("Error: " + err.message);
     } finally {
+      submittingLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -1537,6 +1587,77 @@ export default function App() {
       {detailDoc && <DetailModal docItem={detailDoc} onClose={() => setDetailDoc(null)} onSave={handleUpdateDoc} />}
       <StatusReasonModal target={statusReasonTarget} onClose={() => setStatusReasonTarget(null)} onConfirm={handleConfirmStatusReason} />
       <ApiKeyModal isOpen={isApiModalOpen} onClose={() => { setIsApiModalOpen(false); setPendingScanTrigger(false); }} apiKey={geminiKey} onSaveKey={handleSaveApiKey} />
+
+      {/* ⏳ ป๊อปอัปล็อกหน้าจอชั่วคราวขณะกำลังขอเลขรับ (ป้องกันความสับสนหรือเผลอกดซ้ำ) */}
+      {submitting && (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="bg-[#1e293b] border border-indigo-500/40 rounded-3xl p-6 sm:p-7 max-w-sm w-full text-center shadow-2xl space-y-3">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center">
+              <Loader2 size={30} className="animate-spin text-indigo-400" />
+            </div>
+            <h3 className="text-lg font-extrabold text-white">กำลังออกเลขรับหนังสือ...</h3>
+            <p className="text-xs sm:text-sm text-slate-300">กรุณารอสักครู่ ระบบกำลังล็อกคิวเลขรับให้ไม่ซ้ำกัน</p>
+          </div>
+        </div>
+      )}
+
+      {/* ✅ ป๊อปอัปแจ้งเลขรับตัวใหญ่ชัดเจนทันทีที่บันทึกเสร็จ (จะได้เขียนเลขลงกระดาษไม่ผิดฉบับ 100%) */}
+      {successOverlay && (
+        <div
+          onClick={() => setSuccessOverlay(null)}
+          className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 animate-in fade-in zoom-in-95 duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-gradient-to-b from-[#1e293b] to-[#0f172a] border-2 border-emerald-500/50 rounded-3xl p-6 sm:p-7 max-w-sm w-full text-center shadow-[0_0_40px_rgba(16,185,129,0.25)] space-y-4"
+          >
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs sm:text-sm font-bold">
+              <CheckCircle size={16} />
+              <span>บันทึกสำเร็จ! เขียนเลขนี้ลงบนหนังสือได้เลย</span>
+            </div>
+
+            <div className="py-3 px-4 rounded-2xl bg-slate-950/80 border border-emerald-500/30 shadow-inner">
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1">เลขรับที่ได้</span>
+              <div className="text-5xl sm:text-6xl font-black text-emerald-300 tracking-tight drop-shadow">
+                {successOverlay.displayNum}
+              </div>
+            </div>
+
+            <div className="text-left bg-slate-900/60 border border-white/5 rounded-xl px-3.5 py-2.5 space-y-1">
+              <p className="text-xs sm:text-sm font-bold text-slate-100 line-clamp-2">{successOverlay.subject}</p>
+              {successOverlay.docDate && (
+                <p className="text-xs text-sky-300 font-semibold">📅 ลงวันที่: {successOverlay.docDate}</p>
+              )}
+            </div>
+
+            <div className="text-xs text-indigo-300 font-semibold">
+              พร้อมรับฉบับถัดไปที่เลข <span className="font-black text-white">{successOverlay.nextDisplayNum}</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSuccessOverlay(null);
+                  triggerCamera('replace');
+                }}
+                className="py-3 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-lg active:scale-95 transition-all"
+              >
+                <Camera size={16} />
+                <span>ถ่ายฉบับต่อไปเลย</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSuccessOverlay(null)}
+                className="py-3 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-lg active:scale-95 transition-all"
+              >
+                <Check size={16} />
+                <span>ตกลง (ปิด)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Hidden File Inputs for Camera & Multi-Image Upload */}
       <input
@@ -1789,7 +1910,7 @@ export default function App() {
                 </div>
                 
                 {/* Inputs */}
-                <div className={`space-y-4 pb-2 ${filterDate ? 'opacity-50 pointer-events-none' : ''}`}>
+                <div className={`space-y-4 pb-2 ${(filterDate || submitting) ? 'opacity-50 pointer-events-none' : ''}`}>
                    <div>
                       <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">ความเร่งด่วน</label>
                       <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
@@ -1943,8 +2064,8 @@ export default function App() {
                     <Eraser size={16}/> เคลียร์การค้นหาเพื่อลงรับใหม่
                   </button>
                 ) : (
-                  <button onClick={handleSubmit} disabled={submitting || scanning} className={`w-full py-3.5 rounded-xl text-white text-base font-bold shadow-lg shadow-indigo-900/30 flex justify-center items-center gap-2 transition-all ${(submitting || scanning)?'bg-slate-800 text-slate-500 cursor-wait':'bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98]'}`}>
-                    {submitting ? "กำลังล็อกคิวเลขรับ..." : <><Save size={18}/> ยืนยันลงรับ ({activeNextNumber}/{CURRENT_YEAR_SHORT})</>}
+                  <button onClick={handleSubmit} disabled={submitting || scanning} className={`w-full py-3.5 rounded-xl text-white text-base font-bold shadow-lg shadow-indigo-900/30 flex justify-center items-center gap-2 transition-all ${(submitting || scanning)?'bg-slate-800 text-slate-400 cursor-wait':'bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98]'}`}>
+                    {submitting ? <><Loader2 size={18} className="animate-spin text-indigo-400"/> กำลังออกเลขรับ...</> : <><Save size={18}/> ยืนยันลงรับ ({activeNextNumber}/{CURRENT_YEAR_SHORT})</>}
                   </button>
                 )}
                 
