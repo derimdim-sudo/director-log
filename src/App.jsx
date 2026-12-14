@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { initializeApp } from 'firebase/app';
 import { 
   getFirestore, collection, addDoc, query, onSnapshot, serverTimestamp, 
-  deleteDoc, doc, updateDoc, limit, orderBy, where, runTransaction 
+  deleteDoc, doc, updateDoc, limit, orderBy, where, runTransaction, getDocs 
 } from 'firebase/firestore';
 import { 
   getAuth, 
@@ -1042,6 +1042,9 @@ export default function App() {
   const [filterDate, setFilterDate] = useState('');
   const [filterStatus, setFilterStatus] = useState('all'); 
   const [filterDepartment, setFilterDepartment] = useState('all'); 
+  const [displayLimit, setDisplayLimit] = useState(100); // จำนวนที่แสดงบนหน้าจอ (กันกระตุกเวลาค้นเจอหลายร้อยรายการ)
+  const [allHistoryDocs, setAllHistoryDocs] = useState(null); // แคชรายการย้อนหลังทั้งหมดเมื่อมีการค้นหา/กรอง
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [detailDoc, setDetailDoc] = useState(null);
   const [statusReasonTarget, setStatusReasonTarget] = useState(null); // { doc, newStatus }
 
@@ -1113,7 +1116,7 @@ export default function App() {
       q = query(
         collection(db, 'director_submissions'), 
         orderBy('receivedAt', 'desc'), 
-        limit(80)
+        limit(120)
       );
     }
 
@@ -1133,6 +1136,53 @@ export default function App() {
 
     return () => unsubscribe();
   }, [filterDate]);
+
+  // 🔍 โหลดฐานข้อมูลย้อนหลังทั้งหมดอัตโนมัติ (ครั้งเดียว) ทันทีที่ผู้ใช้พิมพ์ค้นหา เลือกตัวกรอง หรือกดโหลดเพิ่ม
+  const loadFullHistory = async () => {
+    if (!db || loadingHistory || allHistoryDocs) return;
+    setLoadingHistory(true);
+    try {
+      const fullQuery = query(
+        collection(db, 'director_submissions'),
+        orderBy('receivedAt', 'desc')
+      );
+      const snap = await getDocs(fullQuery);
+      const fullDocs = snap.docs.map(d => ({
+        id: d.id,
+        ...d.data(),
+        receivedAt: d.data().receivedAt?.toDate() || new Date()
+      }));
+      setAllHistoryDocs(fullDocs);
+    } catch (err) {
+      console.error("Load full history error:", err);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const isFilteringActive = Boolean(
+    filterTerm.trim() || filterDepartment !== 'all' || filterStatus !== 'all'
+  );
+
+  useEffect(() => {
+    if (!filterDate && isFilteringActive && !allHistoryDocs && !loadingHistory) {
+      loadFullHistory();
+    }
+    setDisplayLimit(100);
+  }, [filterTerm, filterDepartment, filterStatus, filterDate]);
+
+  // ผสานข้อมูล Real-time 120 รายการล่าสุด เข้ากับคลังข้อมูลย้อนหลังทั้งหมด (เพื่อให้รายการที่แก้ไข/เพิ่มใหม่ซิงค์สดเสมอ)
+  const effectiveDocuments = useMemo(() => {
+    if (filterDate || !allHistoryDocs) return documents;
+    const liveMap = new Map(documents.map(d => [d.id, d]));
+    const merged = [...documents];
+    for (const oldDoc of allHistoryDocs) {
+      if (!liveMap.has(oldDoc.id)) {
+        merged.push(oldDoc);
+      }
+    }
+    return merged;
+  }, [documents, allHistoryDocs, filterDate]);
 
   // 🔢 คำนวณเลขรับถัดไปตามปีปฏิทิน (เทียบทั้งตัวนับคิวกลางและรายการล่าสุด)
   const autoNextRunningNumber = useMemo(() => {
@@ -1356,22 +1406,40 @@ export default function App() {
         updates.signerName = signerOverride;
       }
       await updateDoc(doc(db, 'director_submissions', docItem.id), updates);
+      if (allHistoryDocs) {
+        setAllHistoryDocs(prev => prev ? prev.map(d => d.id === docItem.id ? { ...d, ...updates } : d) : prev);
+      }
     } catch (e) {}
   };
 
   const handleConfirmStatusReason = async (docId, newStatus, reasonText) => {
     try {
-      await updateDoc(doc(db, 'director_submissions', docId), {
-        status: newStatus,
-        returnReason: reasonText
-      });
+      const updates = { status: newStatus, returnReason: reasonText };
+      await updateDoc(doc(db, 'director_submissions', docId), updates);
+      if (allHistoryDocs) {
+        setAllHistoryDocs(prev => prev ? prev.map(d => d.id === docId ? { ...d, ...updates } : d) : prev);
+      }
     } catch (e) {
       alert(e.message);
     }
   };
 
-  const handleDelete = async (id) => { try { await deleteDoc(doc(db, 'director_submissions', id)); } catch(e){} };
-  const handleUpdateDoc = async (docId, newData) => { try { await updateDoc(doc(db, 'director_submissions', docId), newData); } catch (e) { alert(e.message); }};
+  const handleDelete = async (id) => {
+    try {
+      await deleteDoc(doc(db, 'director_submissions', id));
+      if (allHistoryDocs) {
+        setAllHistoryDocs(prev => prev ? prev.filter(d => d.id !== id) : prev);
+      }
+    } catch(e){}
+  };
+  const handleUpdateDoc = async (docId, newData) => {
+    try {
+      await updateDoc(doc(db, 'director_submissions', docId), newData);
+      if (allHistoryDocs) {
+        setAllHistoryDocs(prev => prev ? prev.map(d => d.id === docId ? { ...d, ...newData } : d) : prev);
+      }
+    } catch (e) { alert(e.message); }
+  };
   
   const handleExportExcel = () => { 
     const fmt = (d) => d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -1393,21 +1461,32 @@ export default function App() {
     document.body.removeChild(link);
   };
 
-  // 🔥 ค้นหารองรับทั้งชื่อเรื่อง หน่วยงาน และเลขรับแบบ 1/70
+  // 🔥 ค้นหารองรับครบทุกช่อง: เลขรับ, ชื่อเรื่อง, หมายเหตุ/รายการสั่งซื้อ, หน่วยงาน, ผู้รับ, และผู้ลงนาม
   const filteredDocs = useMemo(() => {
-    return documents.filter(d => {
-      const term = filterTerm.toLowerCase();
-      const numStr = formatDocNumber(d).toLowerCase();
-      const matchesTerm =
-        (d.subject || '').toLowerCase().includes(term) ||
-        (d.department || '').toLowerCase().includes(term) ||
-        (d.signerName || '').toLowerCase().includes(term) ||
-        numStr.includes(term) ||
-        (d.runningNumber + '').includes(term);
+    const term = filterTerm.trim().toLowerCase();
+    return effectiveDocuments.filter(d => {
       const matchesDepartment = filterDepartment === 'all' || d.department === filterDepartment;
-      return matchesTerm && matchesDepartment && (filterStatus === 'all' || d.status === filterStatus);
+      const matchesStatus = filterStatus === 'all' || d.status === filterStatus;
+      if (!matchesDepartment || !matchesStatus) return false;
+      if (!term) return true;
+
+      const numStr = formatDocNumber(d).toLowerCase();
+      return (
+        numStr.includes(term) ||
+        (d.runningNumber + '').includes(term) ||
+        (d.subject || '').toLowerCase().includes(term) ||
+        (d.note || '').toLowerCase().includes(term) ||
+        (d.returnReason || '').toLowerCase().includes(term) ||
+        (d.receiverName || '').toLowerCase().includes(term) ||
+        (d.department || '').toLowerCase().includes(term) ||
+        (d.signerName || '').toLowerCase().includes(term)
+      );
     });
-  }, [documents, filterTerm, filterStatus, filterDepartment]);
+  }, [effectiveDocuments, filterTerm, filterStatus, filterDepartment]);
+
+  const visibleDocs = useMemo(() => {
+    return filteredDocs.slice(0, displayLimit);
+  }, [filteredDocs, displayLimit]);
 
   return (
     <>
@@ -1911,6 +1990,26 @@ export default function App() {
              </div>
 
              <div className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-3 sm:space-y-3.5 pb-8 lg:pb-24 custom-scrollbar min-h-0">
+                {loadingHistory && (
+                  <div className="px-4 py-2.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 text-xs sm:text-sm font-bold flex items-center justify-center gap-2">
+                    <Loader2 size={16} className="animate-spin text-indigo-400" />
+                    <span>กำลังดึงข้อมูลหนังสือย้อนหลังทั้งหมดมาค้นหา...</span>
+                  </div>
+                )}
+
+                {!loading && isFilteringActive && allHistoryDocs && (
+                  <div className="px-3.5 py-2 rounded-xl bg-slate-900/70 border border-white/5 text-xs sm:text-sm text-slate-300 flex items-center justify-between">
+                    <span>🔍 พบทั้งหมด <b className="text-indigo-300">{filteredDocs.length.toLocaleString()}</b> รายการ (จากคลังข้อมูลทั้งหมด {effectiveDocuments.length.toLocaleString()} ฉบับ)</span>
+                    <button
+                      type="button"
+                      onClick={() => { setFilterTerm(''); setFilterDepartment('all'); setFilterStatus('all'); }}
+                      className="text-xs font-bold text-indigo-400 hover:text-indigo-300 underline"
+                    >
+                      ล้างการค้นหา
+                    </button>
+                  </div>
+                )}
+
                 {loading ? (
                   <div className="flex flex-col items-center justify-center py-32 text-slate-400 gap-4">
                     <div className="w-8 h-8 border-2 border-slate-700 border-t-indigo-500 rounded-full animate-spin"></div>
@@ -1919,18 +2018,51 @@ export default function App() {
                 ) : filteredDocs.length===0 ? (
                   <div className="flex flex-col items-center justify-center py-24 text-slate-400 border-2 border-dashed border-slate-800 rounded-3xl m-2 sm:m-4">
                     <div className="bg-slate-800/60 p-4 rounded-full mb-3"><FileText size={26} className="text-slate-400"/></div>
-                    <p className="text-base font-medium">{filterDate ? `ไม่พบเอกสารของวันที่ ${new Date(filterDate).toLocaleDateString('th-TH')}` : 'ไม่พบเอกสาร'}</p>
+                    <p className="text-base font-medium">
+                      {loadingHistory
+                        ? 'กำลังค้นหาในคลังข้อมูลย้อนหลังทั้งหมด...'
+                        : filterDate
+                        ? `ไม่พบเอกสารของวันที่ ${new Date(filterDate).toLocaleDateString('th-TH')}`
+                        : 'ไม่พบเอกสารที่ค้นหา'}
+                    </p>
                   </div>
                 ) : (
-                  filteredDocs.map(doc => (
-                    <DocumentCard 
-                      key={doc.id} 
-                      doc={doc} 
-                      setDetailDoc={setDetailDoc} 
-                      onStatusSelect={handleStatusSelect} 
-                      handleDelete={handleDelete}
-                    />
-                  ))
+                  <>
+                    {visibleDocs.map(doc => (
+                      <DocumentCard 
+                        key={doc.id} 
+                        doc={doc} 
+                        setDetailDoc={setDetailDoc} 
+                        onStatusSelect={handleStatusSelect} 
+                        handleDelete={handleDelete}
+                      />
+                    ))}
+
+                    {/* ปุ่มดูรายการย้อนหลังเพิ่มเติม */}
+                    {filteredDocs.length > displayLimit ? (
+                      <div className="pt-3 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setDisplayLimit(prev => prev + 150)}
+                          className="w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-sm font-bold text-slate-200 transition-all"
+                        >
+                          แสดงเพิ่มอีก 150 รายการ (แสดงอยู่ {visibleDocs.length} จาก {filteredDocs.length.toLocaleString()})
+                        </button>
+                      </div>
+                    ) : !filterDate && !allHistoryDocs && (
+                      <div className="pt-3 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => { loadFullHistory(); setDisplayLimit(250); }}
+                          disabled={loadingHistory}
+                          className="w-full sm:w-auto px-6 py-3 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 text-sm font-bold text-indigo-300 transition-all flex items-center justify-center gap-2"
+                        >
+                          {loadingHistory ? <Loader2 size={16} className="animate-spin" /> : <Clock size={16} />}
+                          <span>โหลดรายการเก่าย้อนหลังทั้งหมด</span>
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
              </div>
           </div>
