@@ -16,7 +16,7 @@ import {
   Filter, Download, X, StickyNote,
   ChevronDown, Check, Edit, 
   AlertTriangle, FileText, Eraser,
-  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter, FileWarning, Ban, UserCheck, Calendar, ListChecks, Square
+  Camera, ImagePlus, Sparkles, KeyRound, Loader2, Eye, EyeOff, ExternalLink, Hash, Plus, RotateCcw, ListFilter, FileWarning, Ban, UserCheck, Calendar, ListChecks, Square, Wallet, MessageSquare, Send
 } from 'lucide-react';
 
 // ------------------------------------------------------------------
@@ -234,13 +234,24 @@ const extractJsonObject = (rawText) => {
 const analyzeDocumentWithGemini = async (apiKey, pages) => {
   const cleanKey = apiKey.trim();
   const pageCount = pages.length;
-  const prompt = `อ่านหนังสือราชการไทย ${pageCount} หน้านี้ ตอบเป็น JSON เท่านั้น:
+  const prompt = `คุณคือผู้เชี่ยวชาญงานสารบรรณราชการไทย อ่านรูปเอกสารและปกแฟ้มทั้ง ${pageCount} หน้านี้ (ตรวจดูทุกหน้าควบคู่กัน เช่น หากมีรูปหน้าปกแฟ้มที่มีป้ายชื่อพิมพ์ชัดๆ ให้ใช้เทียบสะกดชื่อ-นามสกุลและสังกัดให้แม่นยำ 100%) แล้วตอบเป็น JSON เท่านั้น:
+
+กฎสำคัญที่สุดในการอ่านตัวเลขไทยและลายมือ:
+- เทียบเลขไทยและตัวเขียนหวัดให้แม่นยำ: ๐=0, ๑=1, ๒=2, ๓=3 (ระวังสับสนกับ ๗), ๔=4 (มีหางชี้ขึ้นขวา), ๕=5 (มีม้วนขมวดบน), ๖=6, ๗=7 (หยักกลางแล้วลากหางลงขวา), /๘=8, ๙=9
+- ลายมือเลขอารบิกในช่องวันที่: เลข 7 มักมีขีดกลางหรือหัวแหลม (อย่าอ่านเป็น 1 หรือ 2), เลข 9 หัวกลมบนลากลง, เลข 2570/2569 ดูปี พ.ศ. ให้สมเหตุสมผล (เช่น ลาช่วง ม.ค. 2570 เขียนใบลา ธ.ค. 2569)
+- แปลงตัวเลขวันที่ จำนวนวัน และจำนวนเงินในผลลัพธ์ให้เป็น "เลขอารบิก (0-9)" เสมอ ยกเว้นชื่อหน่วยงาน/แดน เช่น "แดน ๓" คงตามต้นฉบับได้
+
+กฎพิเศษสำหรับ "ใบลา" ทุกประเภท (ใบลาพักผ่อน / ใบลาป่วย / ใบลากิจส่วนตัว / ใบลาคลอด ฯลฯ):
+- ต้องระบุ "ชื่อ-นามสกุลผู้ขอลา" ต่อท้ายหัวข้อ subject เสมอ! เช่น "ขออนุญาตลาพักผ่อน (นายปวริศ ฤทธิไกร)" โดยเช็กชื่อจากช่อง "ข้าพเจ้า...", ช่องวงเล็บใต้ลายเซ็น "(...)" และป้ายชื่อบนปกแฟ้ม (ถ้าถ่ายปกแฟ้มมาด้วย ป้ายพิมพ์บนปกแฟ้มจะสะกดแม่นยำที่สุด ให้นำคำนำหน้า นาย/นาง/นางสาว/ว่าที่ ร.ต. จากในใบลามารวมกับชื่อ-สกุลบนปกแฟ้ม)
+- ในช่อง note ของใบลา ให้สรุป: ตำแหน่ง (ถ้าอ่านได้), ลาตั้งแต่วันที่เท่าไรถึงเท่าไร และมีกำหนดกี่วันทำการ เช่น "เจ้าพนักงานราชทัณฑ์ปฏิบัติงาน ขอลาพักผ่อนวันที่ 7 - 11 ม.ค. 2570 (3 วันทำการ)"
+
+รูปแบบ JSON ที่ต้องตอบกลับ:
 {
-  "subject": "ข้อความหัวข้อ 'เรื่อง' จากหน้าแรกครบถ้วน (ไม่ใส่คำว่า เรื่อง นำหน้า และห้ามย่อ ...)",
-  "docDate": "วันที่ที่ระบุบนหัวบันทึกข้อความ/หนังสือ (แปลงเป็นเลขอารบิกและเดือนย่อ เช่น '14 ธ.ค. 2569' | แต่ถ้าในกระดาษเว้นวันไว้ เช่น 'วันที่ .... ธันวาคม 2569' หรือไม่มีวันที่ระบุไว้เลย ให้ใส่ค่าว่าง '' เท่านั้น ห้ามเดาวันที่เอง)",
-  "department": "เลือก 1 ค่าที่ตรงส่วนราชการที่สุดจาก: ${JSON.stringify(DEPARTMENTS)} (ถ้าเป็นหน่วยงานภายนอกเลือก 'หน่วยงานภายนอก/อื่นๆ')",
+  "subject": "ข้อความหัวข้อ 'เรื่อง' ครบถ้วน ห้ามใส่คำว่า เรื่อง นำหน้า และห้ามย่อ ... (กรณีเป็นใบลาทุกชนิด ต้องต่อท้ายด้วย '(ชื่อ-นามสกุลผู้ลา)' เสมอ เช่น 'ขออนุญาตลาพักผ่อน (นายปวริศ ฤทธิไกร)')",
+  "docDate": "วันที่ที่เขียนหนังสือ/บันทึกข้อความมุมขวาบน แปลงเป็นเลขอารบิก+เดือนย่อ เช่น '9 ธ.ค. 2569' | แต่ถ้าในกระดาษเว้นว่างไว้ เช่น 'วันที่ .... ธันวาคม 2569' หรือไม่มีวันที่ ให้ใส่ '' เท่านั้น ห้ามเดาเอง",
+  "department": "เลือก 1 ค่าที่ตรงส่วนราชการ/ป้ายหน้าแฟ้มที่สุดจาก: ${JSON.stringify(DEPARTMENTS)} (ถ้าเป็นหน่วยงานภายนอกเลือก 'หน่วยงานภายนอก/อื่นๆ')",
   "urgency": "เลือก 1 ค่า: 'normal', 'urgent' (ด่วน), 'very_urgent' (ด่วนมาก), 'most_urgent' (ด่วนที่สุด)",
-  "note": "ถ้ามีใบสั่งซื้อ/ตารางพัสดุ: 1-4 รายการให้ระบุชื่อ+จำนวนครบและยอดรวม | 5 รายการขึ้นไปให้ระบุ 3-4 รายการแรก+(รวม X รายการ)และยอดรวม | ถ้าไม่มีใบสั่งซื้อ: สรุปใจความสำคัญสั้นๆ 1 ประโยคว่าขออะไร/ยอดเท่าไร"
+  "note": "กรณีใบลา: ระบุตำแหน่ง(ถ้ามี)+ช่วงวันที่ลา+จำนวนวัน | กรณีมีใบสั่งซื้อ/ตารางพัสดุ: 1-4 รายการระบุชื่อ+จำนวนครบและยอดรวม, 5 รายการขึ้นไประบุ 3-4 รายการแรก+(รวม X รายการ)และยอดรวม | กรณีบันทึกทั่วไป: สรุปใจความสำคัญสั้นๆ 1 ประโยคว่าขออะไร/ยอดเท่าไร (ตัวเลขใช้เลขอารบิกทั้งหมด)"
 }`;
 
   const imageParts = pages.map(p => ({
@@ -263,7 +274,7 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
       // ปิดโหมดคิดในใจ (thinkingBudget: 0) สำหรับตระกูล 2.5 เพื่อไม่ให้เสียค่า Output Thinking Tokens แพงเกินจำเป็น
       const genConfig = {
         temperature: 0.1,
-        maxOutputTokens: 450,
+        maxOutputTokens: 520,
       };
       if (model.includes('2.5')) {
         genConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -309,7 +320,19 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
       const rawText = parts.map(p => p.text || '').join('\n').trim();
       const parsed = extractJsonObject(rawText);
       cachedWorkingModel = model;
-      return parsed;
+
+      // 💰 คำนวณค่าใช้จ่ายจริงของรอบนี้จากจำนวน Token ที่ Google ส่งกลับมา (จะได้เช็กยอดเงินคงเหลือในแอปได้เลย!)
+      const usage = data?.usageMetadata || {};
+      const inTok = Number(usage.promptTokenCount) || 1200;
+      const outTok = (Number(usage.candidatesTokenCount) || 150) + (Number(usage.thoughtsTokenCount) || 0);
+      // ราคาจริง Gemini 2.5 Flash-Lite: Input $0.10/1M, Output $0.40/1M (หากเผลอตกไป Flash ปกติ: $0.30 / $2.50) คิดเรท ~34.5 บาท/USD
+      const isLite = model.includes('lite');
+      const costUSD = isLite
+        ? (inTok * 0.10 + outTok * 0.40) / 1_000_000
+        : (inTok * 0.30 + outTok * 2.50) / 1_000_000;
+      const costTHB = costUSD * 34.5;
+
+      return { ...parsed, _scanCostTHB: costTHB, _modelUsed: model };
     } catch (err) {
       if (err.message.includes("API Key")) throw err;
       allQuotaExceeded = false;
@@ -427,6 +450,381 @@ const DeleteButton = ({ onDelete }) => {
     <button onClick={handleClick} className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors" title="ลบรายการ">
       <Trash2 size={18}/>
     </button>
+  );
+};
+
+// 💬 ฟังก์ชันสอบถาม AI ผู้ช่วยค้นหา/สรุปข้อมูลหนังสือในโปรแกรม (เช่น "วันนี้มีกี่ฉบับ", "ปวริศ ลาไปกี่ครั้ง")
+const askAssistantWithGemini = async (apiKey, question, docsContext, walletInfo) => {
+  const cleanKey = (apiKey || '').trim();
+  if (!cleanKey) {
+    throw new Error("กรุณาใส่ Gemini API Key ก่อนใช้งานผู้ช่วยถาม-ตอบครับ");
+  }
+
+  const discovered = await getAvailableGeminiModels(cleanKey);
+  const preferred = ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  const modelsToTry = [
+    ...(cachedWorkingModel && !exhaustedModels.has(cachedWorkingModel) ? [cachedWorkingModel] : []),
+    ...preferred.filter(m => discovered.length === 0 || discovered.includes(m)),
+    ...discovered,
+  ].filter((v, i, arr) => v && !exhaustedModels.has(v) && arr.indexOf(v) === i).slice(0, 6);
+
+  const nowStr = new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
+  const prompt = `คุณคือผู้ช่วยอัจฉริยะประจำ "ระบบรับหนังสือเสนอ ผอ. ทัณฑสถานวัยหนุ่มกลาง" (วันนี้คือ ${nowStr})
+ข้อมูลเครดิต AI ปัจจุบัน: เติมไว้ ${walletInfo.totalTopup.toFixed(2)} บาท | ใช้ไปแล้ว ${walletInfo.totalSpent.toFixed(2)} บาท | คงเหลือประมาณ ${walletInfo.remaining.toFixed(2)} บาท (สแกนได้อีกประมาณ ${Math.floor(walletInfo.remaining / 0.03).toLocaleString()} ฉบับ)
+
+สรุปรายการหนังสือในฐานข้อมูลที่เกี่ยวข้องกับคำถาม (${docsContext.matchedCount} รายการ จากทั้งหมด ${docsContext.totalCount} ฉบับ):
+${docsContext.lines}
+
+คำถามของผู้ใช้: "${question}"
+ตอบเป็นภาษาไทยสั้นๆ กระชับ ชัดเจน อ่านง่าย (อ้างอิงเลขรับ เช่น 2380/69 และสถานะด้วยถ้ามี):`;
+
+  for (const model of modelsToTry) {
+    try {
+      const genConfig = { temperature: 0.2, maxOutputTokens: 500 };
+      if (model.includes('2.5')) genConfig.thinkingConfig = { thinkingBudget: 0 };
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cleanKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: genConfig,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) continue;
+      const answer = (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('\n').trim();
+      const usage = data?.usageMetadata || {};
+      const inTok = Number(usage.promptTokenCount) || 800;
+      const outTok = Number(usage.candidatesTokenCount) || 120;
+      const isLite = model.includes('lite');
+      const costTHB = ((isLite ? (inTok * 0.10 + outTok * 0.40) : (inTok * 0.30 + outTok * 2.50)) / 1_000_000) * 34.5;
+      if (answer) return { answer, costTHB };
+    } catch (e) {}
+  }
+  throw new Error("ไม่สามารถเชื่อมต่อ AI ตอบคำถามได้ในขณะนี้");
+};
+
+// 💰 & 💬 Wallet + AI Assistant Modal (เช็กยอดเงินคงเหลือในแอปได้เลย + พิมพ์ถามข้อมูลหนังสือได้ทันที!)
+const WalletAssistantModal = ({
+  isOpen,
+  onClose,
+  walletData,
+  onUpdateWalletBase,
+  apiKey,
+  allDocs,
+  onEnsureFullHistory,
+  loadingHistory,
+  onRecordCost,
+}) => {
+  const [activeSection, setActiveSection] = useState('wallet'); // 'wallet' | 'ask'
+  const [editingWallet, setEditingWallet] = useState(false);
+  const [editTopup, setEditTopup] = useState('');
+  const [editSpentNow, setEditSpentNow] = useState('');
+  const [question, setQuestion] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [chatHistory, setChatHistory] = useState([]);
+
+  if (!isOpen) return null;
+
+  const totalTopup = Number(walletData?.totalTopup ?? 150);
+  const baseSpent = Number(walletData?.baseSpent ?? 10.02);
+  const trackedSpent = Number(walletData?.trackedSpent ?? 0);
+  const scanCount = Number(walletData?.scanCount ?? 0);
+  const totalSpent = baseSpent + trackedSpent;
+  const remaining = Math.max(0, totalTopup - totalSpent);
+  const pctLeft = totalTopup > 0 ? Math.min(100, Math.max(0, (remaining / totalTopup) * 100)) : 0;
+  const estScansLeft = Math.floor(remaining / 0.03);
+
+  const openEditWallet = () => {
+    setEditTopup(totalTopup.toFixed(2));
+    setEditSpentNow(totalSpent.toFixed(2));
+    setEditingWallet(true);
+  };
+
+  const handleSaveWallet = (e) => {
+    e.preventDefault();
+    const t = parseFloat(editTopup);
+    const s = parseFloat(editSpentNow);
+    if (!isNaN(t) && t >= 0 && !isNaN(s) && s >= 0) {
+      onUpdateWalletBase(t, s);
+      setEditingWallet(false);
+    }
+  };
+
+  const handleAsk = async (qOverride) => {
+    const q = (qOverride ?? question).trim();
+    if (!q || asking) return;
+    setQuestion('');
+    setChatHistory(prev => [...prev, { role: 'user', text: q }]);
+    setAsking(true);
+
+    try {
+      // โหลดคลังย้อนหลังให้อัตโนมัติถ้ายังไม่ได้โหลด จะได้ตอบคำถามได้ครบทุกฉบับ
+      const fullList = (await onEnsureFullHistory()) || allDocs;
+
+      // คัดกรองเฉพาะรายการที่ตรงคำสำคัญ หรือ 60 รายการล่าสุด เพื่อประหยัด Token สุดๆ (ครั้งละไม่ถึง 1 สตางค์)
+      const keywords = q
+        .replace(/[?？!]/g, ' ')
+        .split(/\s+/)
+        .filter(w => w.length >= 2 && !['วันนี้', 'กี่ฉบับ', 'มีไหม', 'เท่าไหร่', 'เรื่อง', 'ค้นหา', 'ช่วยดู', 'ทั้งหมด'].includes(w));
+
+      const todayStr = new Date().toLocaleDateString('th-TH');
+      const todayDocs = fullList.filter(d => d.receivedAt?.toLocaleDateString('th-TH') === todayStr);
+      const pendingCount = fullList.filter(d => !d.status || d.status === 'pending').length;
+
+      let matched = fullList;
+      if (keywords.length > 0) {
+        const kwMatches = fullList.filter(d => {
+          const hay = `${formatDocNumber(d)} ${d.subject || ''} ${d.note || ''} ${d.department || ''} ${d.receiverName || ''} ${d.docDate || ''}`.toLowerCase();
+          return keywords.some(k => hay.includes(k.toLowerCase()));
+        });
+        if (kwMatches.length > 0) matched = kwMatches;
+      } else if (q.includes('วันนี้')) {
+        matched = todayDocs.length > 0 ? todayDocs : fullList.slice(0, 40);
+      }
+
+      const topDocs = matched.slice(0, 50);
+      const summaryHeader = `[สถิติภาพรวม: วันนี้ลงรับแล้ว ${todayDocs.length} ฉบับ | ค้างรอเสนอทั้งหมด ${pendingCount} ฉบับ | เลขรับล่าสุด ${formatDocNumber(fullList[0] || {})}]`;
+      const lines = [
+        summaryHeader,
+        ...topDocs.map(d => {
+          const dt = d.receivedAt ? d.receivedAt.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }) : '-';
+          const st = STATUS_LEVELS[d.status]?.label || 'รอเสนอ';
+          return `- เลขรับ ${formatDocNumber(d)} (รับ ${dt}${d.docDate ? `, ลว.${d.docDate}` : ''}) [${st}] ${d.department}: ${d.subject}${d.note ? ` | หมายเหตุ: ${d.note.slice(0, 90)}` : ''}`;
+        }),
+      ].join('\n');
+
+      const { answer, costTHB } = await askAssistantWithGemini(
+        apiKey,
+        q,
+        { matchedCount: matched.length, totalCount: fullList.length, lines },
+        { totalTopup, totalSpent, remaining }
+      );
+      if (costTHB > 0) onRecordCost(costTHB, false);
+      setChatHistory(prev => [...prev, { role: 'ai', text: answer }]);
+    } catch (err) {
+      setChatHistory(prev => [...prev, { role: 'ai', text: `⚠️ ${err.message}` }]);
+    } finally {
+      setAsking(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 animate-in fade-in zoom-in-95 duration-150">
+      <GlassCard className="w-full max-w-lg flex flex-col max-h-[88vh] overflow-hidden bg-[#1e293b]/95 !border-slate-700/50">
+        {/* Header + Tabs */}
+        <div className="p-4 sm:p-5 border-b border-white/[0.08] bg-slate-900/50">
+          <div className="flex items-center justify-between mb-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-300">
+                <Wallet size={20} />
+              </div>
+              <div>
+                <h3 className="text-base sm:text-lg font-extrabold text-white leading-tight">เช็กยอดเงิน AI & สอบถามข้อมูล</h3>
+                <p className="text-xs text-slate-400">คำนวณเครดิตคงเหลืออัตโนมัติทุกครั้งที่สแกน</p>
+              </div>
+            </div>
+            <button onClick={onClose} className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-white/10">
+              <X size={20} />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-950/60 border border-white/5">
+            <button
+              type="button"
+              onClick={() => setActiveSection('wallet')}
+              className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all ${
+                activeSection === 'wallet'
+                  ? 'bg-emerald-600 text-white shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Wallet size={15} />
+              <span>ยอดเงินคงเหลือ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('ask')}
+              className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all ${
+                activeSection === 'ask'
+                  ? 'bg-indigo-600 text-white shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <MessageSquare size={15} />
+              <span>ถาม AI ในโปรแกรม</span>
+            </button>
+          </div>
+        </div>
+
+        {activeSection === 'wallet' ? (
+          <div className="p-5 space-y-4 overflow-y-auto custom-scrollbar">
+            {/* การ์ดยอดเงินคงเหลือตัวใหญ่ชัดเจน */}
+            <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-950/70 via-slate-900 to-slate-950 border border-emerald-500/35 shadow-inner text-center space-y-2">
+              <span className="text-xs font-bold text-emerald-300/90 uppercase tracking-wider">ยอดเครดิตคงเหลือโดยประมาณ</span>
+              <div className="text-4xl sm:text-5xl font-black text-emerald-300 tracking-tight">
+                ฿{remaining.toFixed(2)}
+              </div>
+              <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden border border-white/5 mt-2">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 rounded-full transition-all"
+                  style={{ width: `${pctLeft}%` }}
+                />
+              </div>
+              <div className="flex justify-between text-xs text-slate-300 pt-1 font-semibold">
+                <span>ใช้ไปแล้ว: <b className="text-amber-300">฿{totalSpent.toFixed(2)}</b></span>
+                <span>จากที่เติมไว้: <b className="text-slate-100">฿{totalTopup.toFixed(2)}</b></span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-xl bg-slate-900/70 border border-white/5">
+                <span className="text-[11px] text-slate-400 font-bold block">สแกนได้อีกประมาณ</span>
+                <span className="text-lg font-extrabold text-indigo-300">~{estScansLeft.toLocaleString()} ฉบับ</span>
+                <span className="text-[11px] text-slate-500 block">เฉลี่ย ~3 สตางค์ / ฉบับ</span>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-900/70 border border-white/5">
+                <span className="text-[11px] text-slate-400 font-bold block">สแกนเพิ่มจากจุดตั้งต้น</span>
+                <span className="text-lg font-extrabold text-sky-300">{scanCount.toLocaleString()} ครั้ง</span>
+                <span className="text-[11px] text-slate-500 block">(+฿{trackedSpent.toFixed(2)} บาท)</span>
+              </div>
+            </div>
+
+            {editingWallet ? (
+              <form onSubmit={handleSaveWallet} className="p-4 rounded-xl bg-slate-900/80 border border-indigo-500/35 space-y-3">
+                <p className="text-xs font-bold text-indigo-200">ปรับจูนตัวเลขให้ตรงกับหน้าเว็บ Google AI Studio (หรือเวลาเติมเงินเพิ่ม):</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">ยอดเงินที่เติมทั้งหมด (บาท)</label>
+                    <GlassInput
+                      type="number"
+                      step="0.01"
+                      value={editTopup}
+                      onChange={(e) => setEditTopup(e.target.value)}
+                      className="!py-2 !px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">ยอดที่ใช้ไปแล้วล่าสุด (บาท)</label>
+                    <GlassInput
+                      type="number"
+                      step="0.01"
+                      value={editSpentNow}
+                      onChange={(e) => setEditSpentNow(e.target.value)}
+                      className="!py-2 !px-3 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setEditingWallet(false)} className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white">
+                    ยกเลิก
+                  </button>
+                  <button type="submit" className="px-4 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white">
+                    บันทึกยอดใหม่
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={openEditWallet}
+                  className="text-xs font-bold text-indigo-300 hover:text-indigo-200 underline flex items-center gap-1"
+                >
+                  <Edit size={13} /> ปรับยอดตั้งต้น / เติมเงินเพิ่ม
+                </button>
+                <a
+                  href="https://aistudio.google.com/spend"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs font-bold text-emerald-300 hover:text-emerald-200 bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5"
+                >
+                  <span>เปิดดูยอดจริงใน Google</span>
+                  <ExternalLink size={13} />
+                </a>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex-1 flex flex-col min-h-[340px] max-h-[65vh]">
+            {/* พื้นที่แชทถาม-ตอบในโปรแกรม */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar bg-slate-950/40">
+              {chatHistory.length === 0 ? (
+                <div className="space-y-3 py-2">
+                  <p className="text-xs sm:text-sm text-slate-300 text-center font-medium">
+                    พิมพ์ถามเรื่องหนังสือ สถิติ หรือยอดเงินได้เลยครับ เช่น:
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {[
+                      'วันนี้ลงรับไปกี่ฉบับ และยังรอเสนออีกกี่ฉบับ?',
+                      'ตอนนี้เหลือเครดิต AI กี่บาท?',
+                      'มีใบลาของใครบ้างล่าสุด?',
+                      'ค้นหาเรื่องก๋วยเตี๋ยวมีเลขรับอะไรบ้าง?',
+                    ].map((sample, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleAsk(sample)}
+                        className="text-xs bg-slate-800/80 hover:bg-indigo-600/30 border border-white/10 hover:border-indigo-400/40 text-slate-200 px-3 py-2 rounded-xl transition-all text-left"
+                      >
+                        💬 {sample}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                chatHistory.map((msg, i) => (
+                  <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                      className={`max-w-[88%] px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-line ${
+                        msg.role === 'user'
+                          ? 'bg-indigo-600 text-white font-semibold rounded-br-sm'
+                          : 'bg-slate-800/90 border border-white/10 text-slate-100 rounded-bl-sm'
+                      }`}
+                    >
+                      {msg.text}
+                    </div>
+                  </div>
+                ))
+              )}
+
+              {(asking || loadingHistory) && (
+                <div className="flex justify-start">
+                  <div className="px-3.5 py-2.5 rounded-2xl bg-slate-800/80 border border-white/10 text-xs text-indigo-200 flex items-center gap-2">
+                    <Loader2 size={14} className="animate-spin text-indigo-400" />
+                    <span>{loadingHistory ? 'กำลังดึงคลังหนังสือทั้งหมด...' : 'AI กำลังค้นคำตอบให้...'}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <form
+              onSubmit={(e) => { e.preventDefault(); handleAsk(); }}
+              className="p-3 border-t border-white/[0.08] bg-slate-900/60 flex gap-2"
+            >
+              <input
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                placeholder="พิมพ์คำถาม เช่น วันนี้รับกี่เรื่อง / ค้นชื่อคนลา..."
+                className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-700 focus:border-indigo-500 text-sm text-white outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!question.trim() || asking}
+                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-sm font-bold flex items-center gap-1.5 shrink-0"
+              >
+                <Send size={15} />
+                <span>ถาม</span>
+              </button>
+            </form>
+          </div>
+        )}
+      </GlassCard>
+    </div>
   );
 };
 
@@ -1140,6 +1538,15 @@ export default function App() {
   const [mobileTab, setMobileTab] = useState('form');
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
+  // 💰 & 💬 ระบบเช็กยอดเงินเครดิต AI คงเหลือ + ถาม AI ในโปรแกรม (ซิงค์เก็บใน Firestore ใช้ร่วมกันได้ทุกเครื่อง)
+  const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
+  const [walletData, setWalletData] = useState({
+    totalTopup: 150.00,
+    baseSpent: 10.02, // ยอดจริงตาม Google AI Studio ณ 15 ธ.ค. 2569
+    trackedSpent: 0,
+    scanCount: 0,
+  });
+
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
 
@@ -1160,7 +1567,7 @@ export default function App() {
     return () => unsubAuth();
   }, []);
 
-  // 🔒 ซิงค์ตัวนับคิวกลางแบบ Real-time (เพื่อให้เห็นเลขถัดไปตรงกันทุกเครื่อง แม้เปิดโหมดค้นหาหรือใช้พร้อมกัน 2-3 คน)
+  // 🔒 ซิงค์ตัวนับคิวกลาง + กระเป๋าเครดิต AI แบบ Real-time
   useEffect(() => {
     if (!db) return;
     const counterRef = doc(db, 'director_counters', `year_${CURRENT_YEAR_BE}`);
@@ -1171,8 +1578,72 @@ export default function App() {
         setCounterLastNum(0);
       }
     });
-    return () => unsubCounter();
+
+    const walletRef = doc(db, 'director_counters', 'ai_wallet');
+    const unsubWallet = onSnapshot(
+      walletRef,
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          setWalletData({
+            totalTopup: Number(d?.totalTopup ?? 150),
+            baseSpent: Number(d?.baseSpent ?? 10.02),
+            trackedSpent: Number(d?.trackedSpent ?? 0),
+            scanCount: Number(d?.scanCount ?? 0),
+          });
+        }
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubCounter();
+      unsubWallet();
+    };
   }, []);
+
+  const recordAiUsageCost = async (costTHB, isDocumentScan = true) => {
+    const cleanCost = Number(costTHB) || 0.03;
+    setWalletData(prev => ({
+      ...prev,
+      trackedSpent: (Number(prev.trackedSpent) || 0) + cleanCost,
+      scanCount: (Number(prev.scanCount) || 0) + (isDocumentScan ? 1 : 0),
+    }));
+    try {
+      const walletRef = doc(db, 'director_counters', 'ai_wallet');
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(walletRef);
+        const cur = snap.exists() ? snap.data() : {};
+        tx.set(
+          walletRef,
+          {
+            totalTopup: Number(cur.totalTopup ?? 150),
+            baseSpent: Number(cur.baseSpent ?? 10.02),
+            trackedSpent: (Number(cur.trackedSpent) || 0) + cleanCost,
+            scanCount: (Number(cur.scanCount) || 0) + (isDocumentScan ? 1 : 0),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      });
+    } catch (e) {}
+  };
+
+  const handleUpdateWalletBase = async (newTopup, newSpentNow) => {
+    const nextState = {
+      totalTopup: newTopup,
+      baseSpent: newSpentNow,
+      trackedSpent: 0,
+      scanCount: 0,
+    };
+    setWalletData(nextState);
+    try {
+      const walletRef = doc(db, 'director_counters', 'ai_wallet');
+      await runTransaction(db, async (tx) => {
+        tx.set(walletRef, { ...nextState, updatedAt: serverTimestamp() }, { merge: true });
+      });
+    } catch (e) {}
+  };
 
   // 🔥 โหลดข้อมูลเรียงตามเวลาล่าสุด (receivedAt desc) เพื่อให้เลขปีงบใหม่ 1/70 อยู่บนสุดเสมอ ไม่จมใต้เลข 2121 ของปี 69
   useEffect(() => {
@@ -1220,7 +1691,9 @@ export default function App() {
 
   // 🔍 โหลดฐานข้อมูลย้อนหลังทั้งหมดอัตโนมัติ (ครั้งเดียว) ทันทีที่ผู้ใช้พิมพ์ค้นหา เลือกตัวกรอง หรือกดโหลดเพิ่ม
   const loadFullHistory = async () => {
-    if (!db || loadingHistory || allHistoryDocs) return;
+    if (!db) return null;
+    if (allHistoryDocs) return allHistoryDocs;
+    if (loadingHistory) return null;
     setLoadingHistory(true);
     try {
       const fullQuery = query(
@@ -1234,8 +1707,10 @@ export default function App() {
         receivedAt: d.data().receivedAt?.toDate() || new Date()
       }));
       setAllHistoryDocs(fullDocs);
+      return fullDocs;
     } catch (err) {
       console.error("Load full history error:", err);
+      return null;
     } finally {
       setLoadingHistory(false);
     }
@@ -1328,6 +1803,9 @@ export default function App() {
       if (typeof result.note === 'string') {
         setNote(result.note.trim());
       }
+      if (result._scanCostTHB) {
+        recordAiUsageCost(result._scanCostTHB, true);
+      }
 
       setHasAnalyzedCurrentPages(true);
       setScanSuccess(true);
@@ -1353,9 +1831,9 @@ export default function App() {
     setHasAnalyzedCurrentPages(false);
 
     try {
-      // ย่อขนาดภาพที่ 1150px คุณภาพ 0.75 (คมชัดสำหรับอ่านตัวอักษรไทย แต่กินโทเคนรูปน้อยลงเกือบครึ่ง)
+      // ย่อขนาดภาพที่ 1350px คุณภาพ 0.78 (อ่านลายมือใบลาและเลขไทยคมชัดขึ้นมาก ขณะที่ยังประหยัด ~3 สตางค์/ฉบับ)
       const compressedNewPages = await Promise.all(
-        files.map(f => compressImageToBase64(f, 1150, 0.75))
+        files.map(f => compressImageToBase64(f, 1350, 0.78))
       );
       setScannedPages(prev => append ? [...prev, ...compressedNewPages] : compressedNewPages);
     } catch (err) {
@@ -1717,6 +2195,17 @@ export default function App() {
       {detailDoc && <DetailModal docItem={detailDoc} onClose={() => setDetailDoc(null)} onSave={handleUpdateDoc} />}
       <StatusReasonModal target={statusReasonTarget} onClose={() => setStatusReasonTarget(null)} onConfirm={handleConfirmStatusReason} />
       <ApiKeyModal isOpen={isApiModalOpen} onClose={() => { setIsApiModalOpen(false); setPendingScanTrigger(false); }} apiKey={geminiKey} onSaveKey={handleSaveApiKey} />
+      <WalletAssistantModal
+        isOpen={isWalletModalOpen}
+        onClose={() => setIsWalletModalOpen(false)}
+        walletData={walletData}
+        onUpdateWalletBase={handleUpdateWalletBase}
+        apiKey={geminiKey}
+        allDocs={effectiveDocuments}
+        onEnsureFullHistory={loadFullHistory}
+        loadingHistory={loadingHistory}
+        onRecordCost={recordAiUsageCost}
+      />
 
       {/* ⏳ ป๊อปอัปล็อกหน้าจอชั่วคราวขณะกำลังขอเลขรับ (ป้องกันความสับสนหรือเผลอกดซ้ำ) */}
       {submitting && (
@@ -1824,21 +2313,32 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex gap-2 sm:gap-3 items-center shrink-0">
+          <div className="flex gap-1.5 sm:gap-2.5 items-center shrink-0">
+            {/* 💰 ปุ่มดูยอดเงินคงเหลือ & ถาม AI ในโปรแกรมได้เลย */}
+            <button
+              onClick={() => setIsWalletModalOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold border bg-emerald-500/15 border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/25 transition-all"
+              title="ดูยอดเงินคงเหลือ & สอบถาม AI ในโปรแกรม"
+            >
+              <Wallet size={16} className="text-emerald-300 shrink-0" />
+              <span>฿{Math.max(0, (Number(walletData.totalTopup) || 150) - (Number(walletData.baseSpent) || 10.02) - (Number(walletData.trackedSpent) || 0)).toFixed(2)}</span>
+              <span className="hidden md:inline text-emerald-300/80 font-semibold">• ถาม AI</span>
+            </button>
+
             {/* ปุ่มตั้งค่า AI Key */}
             <button
               onClick={() => setIsApiModalOpen(true)}
-              className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all ${geminiKey ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-200 hover:bg-indigo-500/25' : 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25'}`}
+              className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all ${geminiKey ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-200 hover:bg-indigo-500/25' : 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25'}`}
               title="ตั้งค่า Gemini API Key สำหรับสแกนหนังสือ"
             >
               <KeyRound size={16} />
-              <span>{geminiKey ? 'AI พร้อมใช้' : 'ใส่คีย์ AI'}</span>
+              <span className="hidden sm:inline">{geminiKey ? 'AI พร้อมใช้' : 'ใส่คีย์ AI'}</span>
             </button>
 
             {/* ปุ่ม Export Excel */}
             <button
               onClick={handleExportExcel}
-              className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 bg-slate-800/70 hover:bg-slate-700/80 rounded-xl border border-white/10 transition-colors text-slate-200 text-xs sm:text-sm font-bold"
+              className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 bg-slate-800/70 hover:bg-slate-700/80 rounded-xl border border-white/10 transition-colors text-slate-200 text-xs sm:text-sm font-bold"
               title="ดาวน์โหลดไฟล์ Excel"
             >
               <Download size={16}/>
