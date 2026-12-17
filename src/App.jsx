@@ -50,10 +50,13 @@ const DEFAULT_DIRECTOR_SIGNER = "นางสุนันทา คงพาก�
 const LEGACY_DIRECTOR_SIGNER = "ผู้อำนวยการทัณฑสถานวัยหนุ่มกลาง";
 const ACTING_BENYAPHA_FULL = "นางสาวเบญญาภา ศรีษะเสือ (นักวิชาการตรวจสอบภายในชำนาญการพิเศษ รักษาราชการแทน ผู้อำนวยการทัณฑสถานวัยหนุ่มกลาง)";
 const ACTING_BENYAPHA_SHORT = "รักษาราชการแทน: นางสาวเบญญาภา ศรีษะเสือ";
+const ACTING_JIRA_FULL = "นางจิรา สง่าพันธ์ (ผู้อำนวยการส่วนทัณฑปฏิบัติ รักษาราชการแทน ผู้อำนวยการทัณฑสถานวัยหนุ่มกลาง)";
+const ACTING_JIRA_SHORT = "รักษาราชการแทน: นางจิรา สง่าพันธ์";
 
 const SIGNER_PRESETS = [
   { id: 'director', shortLabel: 'ผอ.สุนันทา (ปกติ)', fullLabel: DEFAULT_DIRECTOR_SIGNER },
   { id: 'benyapha', shortLabel: 'รก.ผอ.เบญญาภา', fullLabel: ACTING_BENYAPHA_FULL },
+  { id: 'jira', shortLabel: 'รก.ผอ.จิรา', fullLabel: ACTING_JIRA_FULL },
   { id: 'other', shortLabel: 'ผู้ลงนามท่านอื่น', fullLabel: '' },
 ];
 
@@ -69,6 +72,7 @@ const isActingSigner = (signerText) => {
 const formatSignerBadge = (signerText) => {
   if (!isActingSigner(signerText)) return '';
   if (signerText.includes('เบญญาภา')) return ACTING_BENYAPHA_SHORT;
+  if (signerText.includes('จิรา')) return ACTING_JIRA_SHORT;
   return `ผู้ลงนามแทน: ${signerText}`;
 };
 
@@ -991,6 +995,20 @@ const StatusBadgeMenu = ({ currentStatus, currentSigner, onSelectStatus, compact
             {currentStatus === 'signed' && (currentSigner || '').includes('เบญญาภา') && <Check size={14} />}
           </button>
 
+          {/* ตัวเลือกด่วน: เซ็นแล้ว (รักษาราชการแทน - ผอ.จิรา) */}
+          <button
+            type="button"
+            onClick={() => { setOpen(false); onSelectStatus('signed', ACTING_JIRA_FULL); }}
+            className={`w-full px-3 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-between transition-all ${
+              currentStatus === 'signed' && (currentSigner || '').includes('จิรา')
+                ? 'bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-400/40'
+                : 'text-fuchsia-200 hover:bg-fuchsia-500/15'
+            }`}
+          >
+            <span className="flex items-center gap-2"><UserCheck size={15} /> เซ็นแทน (ผอ.จิรา)</span>
+            {currentStatus === 'signed' && (currentSigner || '').includes('จิรา') && <Check size={14} />}
+          </button>
+
           <div className="h-px bg-white/10 my-1"></div>
 
           {/* ตัวเลือก: ส่งกลับแก้ไข / คืนเรื่อง / ยกเลิกเรื่อง */}
@@ -1323,6 +1341,7 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
   const detectPreset = (val) => {
     if (!val || val === DEFAULT_DIRECTOR_SIGNER || val === LEGACY_DIRECTOR_SIGNER || val.includes('สุนันทา')) return 'director';
     if (val === ACTING_BENYAPHA_FULL || val.includes('เบญญาภา')) return 'benyapha';
+    if (val === ACTING_JIRA_FULL || val.includes('จิรา')) return 'jira';
     return 'other';
   };
 
@@ -1347,6 +1366,8 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
         ? DEFAULT_DIRECTOR_SIGNER
         : editSignerPreset === 'benyapha'
         ? ACTING_BENYAPHA_FULL
+        : editSignerPreset === 'jira'
+        ? ACTING_JIRA_FULL
         : (editCustomSigner.trim() || DEFAULT_DIRECTOR_SIGNER);
 
     const updatedFields = {
@@ -1444,6 +1465,7 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
                   options={[
                     { value: 'director', label: 'ผอ. นางสุนันทา คงพากเพียร (ปกติ)' },
                     { value: 'benyapha', label: 'รักษาราชการแทน (นางสาวเบญญาภา ศรีษะเสือ)' },
+                    { value: 'jira', label: 'รักษาราชการแทน (นางจิรา สง่าพันธ์)' },
                     { value: 'other', label: 'ผู้ลงนามท่านอื่น (ระบุเอง)' },
                   ]}
                   onChange={setEditSignerPreset}
@@ -1451,6 +1473,9 @@ const DetailModal = ({ docItem, onClose, onSave }) => {
                 />
                 {editSignerPreset === 'benyapha' && (
                   <p className="text-xs text-violet-300 mt-1.5 ml-1 leading-relaxed">{ACTING_BENYAPHA_FULL}</p>
+                )}
+                {editSignerPreset === 'jira' && (
+                  <p className="text-xs text-fuchsia-300 mt-1.5 ml-1 leading-relaxed">{ACTING_JIRA_FULL}</p>
                 )}
                 {editSignerPreset === 'other' && (
                   <GlassInput
@@ -1888,6 +1913,8 @@ export default function App() {
           ? DEFAULT_DIRECTOR_SIGNER
           : signerPreset === 'benyapha'
           ? ACTING_BENYAPHA_FULL
+          : signerPreset === 'jira'
+          ? ACTING_JIRA_FULL
           : (customSigner.trim() || DEFAULT_DIRECTOR_SIGNER);
 
       localStorage.setItem('director_log_signer_preset', signerPreset);
@@ -2167,6 +2194,8 @@ export default function App() {
       const statusLabel =
         newStatus === 'signed' && signerOverride === ACTING_BENYAPHA_FULL
           ? 'เซ็นแทน (รก.ผอ.เบญญาภา)'
+          : newStatus === 'signed' && signerOverride === ACTING_JIRA_FULL
+          ? 'เซ็นแทน (รก.ผอ.จิรา)'
           : (STATUS_LEVELS[newStatus]?.label || newStatus);
 
       setBulkToast(`✅ อัปเดต ${idsToUpdate.length} รายการ เป็น "${statusLabel}" เรียบร้อย!`);
@@ -2589,7 +2618,7 @@ export default function App() {
 
                    <div>
                       <label className="text-xs font-bold text-slate-300 uppercase tracking-wider ml-1 mb-1.5 block">ผู้ลงนาม / เสนอต่อ (ระบบจำค่าค้างไว้ให้ทั้งวัน)</label>
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-2 gap-1.5">
                         {SIGNER_PRESETS.map((sp) => {
                           const active = signerPreset === sp.id;
                           return (
@@ -2600,10 +2629,12 @@ export default function App() {
                                 setSignerPreset(sp.id);
                                 localStorage.setItem('director_log_signer_preset', sp.id);
                               }}
-                              className={`text-xs py-2.5 px-2 rounded-xl font-bold border transition-all leading-tight ${
+                              className={`text-xs py-2.5 px-2.5 rounded-xl font-bold border transition-all leading-tight ${
                                 active
                                   ? sp.id === 'director'
                                     ? 'bg-indigo-600/30 text-indigo-100 border-indigo-400/50 ring-1 ring-indigo-400/20'
+                                    : sp.id === 'jira'
+                                    ? 'bg-fuchsia-600/30 text-fuchsia-100 border-fuchsia-400/50 ring-1 ring-fuchsia-400/20'
                                     : 'bg-violet-600/30 text-violet-100 border-violet-400/50 ring-1 ring-violet-400/20'
                                   : 'bg-[#1e293b]/50 text-slate-400 border-white/5 hover:bg-slate-800 hover:text-slate-200'
                               }`}
@@ -2623,6 +2654,12 @@ export default function App() {
                         <div className="mt-2 px-3 py-2 rounded-xl bg-violet-500/10 border border-violet-500/25 text-xs text-violet-200 leading-relaxed flex items-start gap-2">
                           <UserCheck size={15} className="text-violet-300 shrink-0 mt-0.5" />
                           <span>{ACTING_BENYAPHA_FULL}</span>
+                        </div>
+                      )}
+                      {signerPreset === 'jira' && (
+                        <div className="mt-2 px-3 py-2 rounded-xl bg-fuchsia-500/10 border border-fuchsia-500/25 text-xs text-fuchsia-200 leading-relaxed flex items-start gap-2">
+                          <UserCheck size={15} className="text-fuchsia-300 shrink-0 mt-0.5" />
+                          <span>{ACTING_JIRA_FULL}</span>
                         </div>
                       )}
                       {signerPreset === 'other' && (
@@ -2986,6 +3023,16 @@ export default function App() {
                      >
                        <UserCheck size={16} />
                        <span>เซ็นแทน (ผอ.เบญญาภา)</span>
+                     </button>
+
+                     <button
+                       type="button"
+                       disabled={selectedIds.length === 0 || bulkUpdating}
+                       onClick={() => handleBulkStatusUpdate('signed', ACTING_JIRA_FULL)}
+                       className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 disabled:opacity-40 disabled:pointer-events-none text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-lg shadow-fuchsia-950/50 active:scale-95 transition-all"
+                     >
+                       <UserCheck size={16} />
+                       <span>เซ็นแทน (ผอ.จิรา)</span>
                      </button>
 
                      <button
