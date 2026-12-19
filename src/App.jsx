@@ -2329,7 +2329,13 @@ export default function App() {
         {/* Header (จัดระเบียบใหม่ ไม่เบียดตกบรรทัดบนมือถือ และเต็มตาบนจอคอม) */}
         <header className="bg-[#1e293b]/85 backdrop-blur-xl border-b border-white/[0.08] py-2.5 sm:py-3.5 flex items-center justify-between px-4 sm:px-6 z-30 shrink-0 shadow-lg">
           <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-            <div className="bg-gradient-to-br from-indigo-600 to-indigo-700 p-2 sm:p-2.5 rounded-xl shadow-lg shadow-indigo-500/20 shrink-0">
+            <img
+              src="/icon-192.png"
+              alt="โลโก้ระบบรับหนังสือเสนอ ผอ."
+              onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextSibling.style.display = 'flex'; }}
+              className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl shadow-lg shadow-indigo-500/25 border border-white/15 object-cover shrink-0"
+            />
+            <div style={{ display: 'none' }} className="bg-gradient-to-br from-indigo-600 to-indigo-700 p-2 sm:p-2.5 rounded-xl shadow-lg shadow-indigo-500/20 shrink-0 items-center justify-center">
               <BookOpen size={20} className="text-white sm:w-[22px] sm:h-[22px]" />
             </div>
             <div className="min-w-0">
