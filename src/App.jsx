@@ -1644,6 +1644,25 @@ export default function App() {
     });
   };
 
+  // 🔄 ปุ่มรีเฟรชดึงเวอร์ชันล่าสุด (สำหรับแอปบนหน้าจอโฮมมือถือ จะได้ไม่ต้องลบไอคอนลงใหม่เวลาอัปเดตเว็บ!)
+  const [refreshingApp, setRefreshingApp] = useState(false);
+  const handleForceRefreshApp = async () => {
+    setRefreshingApp(true);
+    try {
+      if ('caches' in window) {
+        const cacheNames = await caches.keys();
+        await Promise.all(cacheNames.map(name => caches.delete(name)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+    } catch (e) {}
+    const url = new URL(window.location.href);
+    url.searchParams.set('_v', Date.now().toString());
+    window.location.replace(url.toString());
+  };
+
   // 💰 & 💬 ระบบเช็กยอดเงินเครดิต AI คงเหลือ + ถาม AI ในโปรแกรม (ซิงค์เก็บใน Firestore ใช้ร่วมกันได้ทุกเครื่อง)
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
   const [walletData, setWalletData] = useState({
@@ -2471,6 +2490,18 @@ export default function App() {
           </div>
 
           <div className="flex gap-1.5 sm:gap-2 items-center shrink-0">
+            {/* 🔄 ปุ่มกดรีเฟรชอัปเดตแอปเวอร์ชันล่าสุดทันที (ใช้สะดวกมากบนแอปหน้าจอมือถือ ไม่ต้องลบลงใหม่) */}
+            <button
+              type="button"
+              onClick={handleForceRefreshApp}
+              disabled={refreshingApp}
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs sm:text-sm font-bold border bg-sky-500/15 border-sky-400/35 text-sky-200 hover:bg-sky-500/25 active:scale-95 transition-all"
+              title="กดรีเฟรชเพื่อโหลดอัปเดตล่าสุด (ไม่ต้องลบแอปลงใหม่)"
+            >
+              <RefreshCcw size={15} className={`text-sky-300 shrink-0 ${refreshingApp ? 'animate-spin' : ''}`} />
+              <span className="hidden lg:inline">{refreshingApp ? 'กำลังรีเฟรช...' : 'รีเฟรช'}</span>
+            </button>
+
             {/* 🎄 ปุ่มสลับเปิด/ปิดเอฟเฟกต์คริสต์มาสและหิมะ */}
             <button
               type="button"
