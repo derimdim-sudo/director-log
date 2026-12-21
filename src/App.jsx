@@ -353,6 +353,73 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
 
 // --- Custom Components ---
 
+// 🎄 Christmas Festive Decorations (หิมะโปรยเบาๆ + สายไฟคริสต์มาสระยิบระยับ ไม่บังและไม่กวนการกดปุ่มทำงาน)
+const SNOWFLAKES = Array.from({ length: 28 }, (_, i) => ({
+  id: i,
+  left: `${(i * 37) % 100}%`,
+  size: 10 + (i % 4) * 3,
+  duration: `${10 + (i % 7) * 2.5}s`,
+  delay: `-${(i * 1.7) % 15}s`,
+  opacity: 0.25 + (i % 4) * 0.12,
+  char: i % 5 === 0 ? '❅' : i % 3 === 0 ? '❆' : '•',
+}));
+
+const FAIRY_BULBS = Array.from({ length: 22 }, (_, i) => {
+  const colors = [
+    'bg-red-500 shadow-[0_0_10px_#ef4444]',
+    'bg-emerald-400 shadow-[0_0_10px_#34d399]',
+    'bg-amber-300 shadow-[0_0_10px_#fcd34d]',
+    'bg-sky-300 shadow-[0_0_10px_#7dd3fc]',
+  ];
+  return {
+    id: i,
+    color: colors[i % colors.length],
+    even: i % 2 === 0,
+  };
+});
+
+const ChristmasOverlay = ({ enabled }) => {
+  if (!enabled) return null;
+  return (
+    <div className="fixed inset-0 pointer-events-none z-[9990] overflow-hidden select-none" aria-hidden="true">
+      {/* ❄️ หิมะโปรยลงมาเบาๆ */}
+      {SNOWFLAKES.map((f) => (
+        <span
+          key={f.id}
+          className="xmas-snowflake absolute top-[-24px] text-white"
+          style={{
+            left: f.left,
+            fontSize: `${f.size}px`,
+            opacity: f.opacity,
+            animationDuration: f.duration,
+            animationDelay: f.delay,
+          }}
+        >
+          {f.char}
+        </span>
+      ))}
+    </div>
+  );
+};
+
+const ChristmasGarlandLights = ({ enabled }) => {
+  if (!enabled) return null;
+  return (
+    <div className="pointer-events-none absolute left-0 right-0 -bottom-[7px] z-40 flex justify-around items-start px-2 overflow-hidden h-4 select-none">
+      {FAIRY_BULBS.map((b) => (
+        <div key={b.id} className="flex flex-col items-center">
+          <div className="w-[1.5px] h-1 bg-slate-600/80" />
+          <div
+            className={`w-2 h-2.5 rounded-full ${b.color} ${
+              b.even ? 'xmas-bulb-a' : 'xmas-bulb-b'
+            }`}
+          />
+        </div>
+      ))}
+    </div>
+  );
+};
+
 const MourningSash = () => (
   <div className="fixed top-0 right-0 z-[9998] pointer-events-none w-24 h-24 overflow-hidden mix-blend-overlay opacity-50">
     <div className="absolute top-0 right-0 w-[150%] h-8 bg-black transform rotate-45 translate-x-[28%] translate-y-[50%] origin-bottom-right shadow-2xl flex items-center justify-center border-b border-white/5">
@@ -1563,6 +1630,20 @@ export default function App() {
   const [mobileTab, setMobileTab] = useState('form');
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
+  // 🎄 โหมดธีมเทศกาลคริสต์มาส & ปีใหม่ (เปิดเป็นค่าเริ่มต้น และกดเปิด/ปิดที่ปุ่ม 🎄 บนหัวเว็บได้ตลอดเวลา)
+  const [xmasMode, setXmasMode] = useState(() => {
+    const saved = localStorage.getItem('director_log_xmas_mode');
+    return saved === null ? true : saved === 'true';
+  });
+
+  const toggleXmasMode = () => {
+    setXmasMode(prev => {
+      const next = !prev;
+      localStorage.setItem('director_log_xmas_mode', String(next));
+      return next;
+    });
+  };
+
   // 💰 & 💬 ระบบเช็กยอดเงินเครดิต AI คงเหลือ + ถาม AI ในโปรแกรม (ซิงค์เก็บใน Firestore ใช้ร่วมกันได้ทุกเครื่อง)
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
   const [walletData, setWalletData] = useState({
@@ -2218,9 +2299,25 @@ export default function App() {
         ::-webkit-scrollbar-track { background: #0f172a; } 
         ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; } 
         ::-webkit-scrollbar-thumb:hover { background: #475569; }
+        @keyframes xmasSnowFall {
+          0% { transform: translate3d(0, -20px, 0) rotate(0deg); }
+          50% { transform: translate3d(18px, 50vh, 0) rotate(180deg); }
+          100% { transform: translate3d(-12px, 105vh, 0) rotate(360deg); }
+        }
+        @keyframes xmasTwinkleA {
+          0%, 100% { opacity: 0.95; transform: scale(1); }
+          50% { opacity: 0.35; transform: scale(0.82); }
+        }
+        @keyframes xmasTwinkleB {
+          0%, 100% { opacity: 0.35; transform: scale(0.82); }
+          50% { opacity: 0.95; transform: scale(1); }
+        }
+        .xmas-snowflake { animation-name: xmasSnowFall; animation-timing-function: linear; animation-iteration-count: infinite; }
+        .xmas-bulb-a { animation: xmasTwinkleA 2.2s ease-in-out infinite; }
+        .xmas-bulb-b { animation: xmasTwinkleB 2.2s ease-in-out infinite; }
       `}</style>
       
-      <MourningSash />
+      <ChristmasOverlay enabled={xmasMode} />
       {detailDoc && <DetailModal docItem={detailDoc} onClose={() => setDetailDoc(null)} onSave={handleUpdateDoc} />}
       <StatusReasonModal target={statusReasonTarget} onClose={() => setStatusReasonTarget(null)} onConfirm={handleConfirmStatusReason} />
       <ApiKeyModal isOpen={isApiModalOpen} onClose={() => { setIsApiModalOpen(false); setPendingScanTrigger(false); }} apiKey={geminiKey} onSaveKey={handleSaveApiKey} />
@@ -2326,29 +2423,68 @@ export default function App() {
       />
 
       <div className="h-[100dvh] flex flex-col bg-[#0f172a] overflow-hidden relative selection:bg-indigo-500/40 selection:text-white">
-        {/* Header (จัดระเบียบใหม่ ไม่เบียดตกบรรทัดบนมือถือ และเต็มตาบนจอคอม) */}
-        <header className="bg-[#1e293b]/85 backdrop-blur-xl border-b border-white/[0.08] py-2.5 sm:py-3.5 flex items-center justify-between px-4 sm:px-6 z-30 shrink-0 shadow-lg">
+        {/* Header (จัดระเบียบใหม่ ไม่เบียดตกบรรทัดบนมือถือ + ตกแต่งธีมคริสต์มาส) */}
+        <header className={`relative backdrop-blur-xl border-b py-2.5 sm:py-3.5 flex items-center justify-between px-4 sm:px-6 z-30 shrink-0 shadow-lg transition-all ${
+          xmasMode
+            ? 'bg-gradient-to-r from-[#1a1423]/95 via-[#132a24]/90 to-[#1e293b]/95 border-red-400/25'
+            : 'bg-[#1e293b]/85 border-white/[0.08]'
+        }`}>
+          <ChristmasGarlandLights enabled={xmasMode} />
+
           <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-            <img
-              src="/icon-192.png"
-              alt="โลโก้ระบบรับหนังสือเสนอ ผอ."
-              onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextSibling.style.display = 'flex'; }}
-              className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl shadow-lg shadow-indigo-500/25 border border-white/15 object-cover shrink-0"
-            />
-            <div style={{ display: 'none' }} className="bg-gradient-to-br from-indigo-600 to-indigo-700 p-2 sm:p-2.5 rounded-xl shadow-lg shadow-indigo-500/20 shrink-0 items-center justify-center">
-              <BookOpen size={20} className="text-white sm:w-[22px] sm:h-[22px]" />
+            <div className="relative shrink-0">
+              {xmasMode && (
+                <span
+                  className="absolute -top-2.5 -left-2 text-lg sm:text-xl -rotate-12 drop-shadow-[0_2px_4px_rgba(0,0,0,0.6)] pointer-events-none z-10"
+                  title="Merry Christmas!"
+                >
+                  🎅
+                </span>
+              )}
+              <img
+                src="/icon-192.png"
+                alt="โลโก้ระบบรับหนังสือเสนอ ผอ."
+                onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextSibling.style.display = 'flex'; }}
+                className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl shadow-lg object-cover shrink-0 ${
+                  xmasMode ? 'border-2 border-amber-300/50 shadow-red-500/20' : 'border border-white/15 shadow-indigo-500/25'
+                }`}
+              />
+              <div style={{ display: 'none' }} className="bg-gradient-to-br from-indigo-600 to-indigo-700 p-2 sm:p-2.5 rounded-xl shadow-lg shadow-indigo-500/20 shrink-0 items-center justify-center">
+                <BookOpen size={20} className="text-white sm:w-[22px] sm:h-[22px]" />
+              </div>
             </div>
             <div className="min-w-0">
-              <h1 className="text-base sm:text-xl font-extrabold text-slate-100 leading-tight truncate">
-                ระบบรับหนังสือเสนอ ผอ.
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-400 font-medium tracking-wide truncate">
-                ทัณฑสถานวัยหนุ่มกลาง • ประจำปี พ.ศ. {CURRENT_YEAR_BE}
+              <div className="flex items-center gap-2">
+                <h1 className="text-base sm:text-xl font-extrabold text-slate-100 leading-tight truncate">
+                  ระบบรับหนังสือเสนอ ผอ.
+                </h1>
+                {xmasMode && (
+                  <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-gradient-to-r from-red-500/25 via-emerald-500/25 to-amber-500/25 border border-amber-300/35 text-amber-200 shadow-sm">
+                    🎄 Merry Christmas ✨
+                  </span>
+                )}
+              </div>
+              <p className="text-xs sm:text-sm text-slate-300/90 font-medium tracking-wide truncate">
+                ทัณฑสถานวัยหนุ่มกลาง • ประจำปี พ.ศ. {CURRENT_YEAR_BE} {xmasMode ? '❄️' : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex gap-1.5 sm:gap-2.5 items-center shrink-0">
+          <div className="flex gap-1.5 sm:gap-2 items-center shrink-0">
+            {/* 🎄 ปุ่มสลับเปิด/ปิดเอฟเฟกต์คริสต์มาสและหิมะ */}
+            <button
+              type="button"
+              onClick={toggleXmasMode}
+              className={`flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all ${
+                xmasMode
+                  ? 'bg-red-500/20 border-red-400/40 text-amber-200 hover:bg-red-500/30 shadow-sm shadow-red-950/50'
+                  : 'bg-slate-800/60 border-white/10 text-slate-400 hover:text-slate-200'
+              }`}
+              title={xmasMode ? 'ปิดเอฟเฟกต์คริสต์มาส/หิมะ' : 'เปิดธีมคริสต์มาส'}
+            >
+              <span>🎄</span>
+              <span className="hidden xl:inline">{xmasMode ? 'คริสต์มาส' : 'โหมดปกติ'}</span>
+            </button>
             {/* 💰 ปุ่มดูยอดเงินคงเหลือ & ถาม AI ในโปรแกรมได้เลย */}
             <button
               onClick={() => setIsWalletModalOpen(true)}
@@ -2395,11 +2531,23 @@ export default function App() {
              </div>
 
              <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar min-h-0">
-                {/* Next Number Card (.../70 + กดแก้ไขเลขเริ่มต้นได้) */}
-                <div className={`bg-gradient-to-br p-4 rounded-2xl border flex items-center justify-between px-5 relative overflow-hidden group shadow-lg transition-all ${filterDate ? 'from-slate-800 to-slate-900 border-white/5 opacity-50 grayscale' : 'from-[#1e293b] to-[#0f172a] border-white/10'}`}>
+                {/* Next Number Card (.../70 + กดแก้ไขเลขเริ่มต้นได้ + ตกแต่งคริสต์มาส) */}
+                <div className={`bg-gradient-to-br p-4 rounded-2xl border flex items-center justify-between px-5 relative overflow-hidden group shadow-lg transition-all ${
+                  filterDate
+                    ? 'from-slate-800 to-slate-900 border-white/5 opacity-50 grayscale'
+                    : xmasMode
+                    ? 'from-[#143028] via-[#1e293b] to-[#2c1521] border-amber-400/30 shadow-emerald-950/40'
+                    : 'from-[#1e293b] to-[#0f172a] border-white/10'
+                }`}>
+                   {xmasMode && !filterDate && (
+                     <span className="pointer-events-none select-none absolute -right-2 -bottom-3 text-6xl opacity-15 rotate-12">
+                       🎄
+                     </span>
+                   )}
                    <div className="z-10">
-                     <span className="text-xs text-slate-300 font-bold uppercase tracking-wider block">
-                       {filterDate ? 'โหมดค้นหาประวัติ' : 'เลขรับถัดไป'}
+                     <span className="text-xs text-slate-200 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                       {xmasMode && !filterDate && <span>🎁</span>}
+                       <span>{filterDate ? 'โหมดค้นหาประวัติ' : 'เลขรับถัดไป'}</span>
                      </span>
                      {!filterDate && (
                        <button
@@ -2737,8 +2885,8 @@ export default function App() {
                     <Eraser size={16}/> เคลียร์การค้นหาเพื่อลงรับใหม่
                   </button>
                 ) : (
-                  <button onClick={handleSubmit} disabled={submitting || scanning} className={`w-full py-3.5 rounded-xl text-white text-base font-bold shadow-lg shadow-indigo-900/30 flex justify-center items-center gap-2 transition-all ${(submitting || scanning)?'bg-slate-800 text-slate-400 cursor-wait':'bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98]'}`}>
-                    {submitting ? <><Loader2 size={18} className="animate-spin text-indigo-400"/> กำลังออกเลขรับ...</> : <><Save size={18}/> ยืนยันลงรับ ({activeNextNumber}/{CURRENT_YEAR_SHORT})</>}
+                  <button onClick={handleSubmit} disabled={submitting || scanning} className={`w-full py-3.5 rounded-xl text-white text-base font-bold shadow-lg flex justify-center items-center gap-2 transition-all ${(submitting || scanning)?'bg-slate-800 text-slate-400 cursor-wait': xmasMode ? 'bg-gradient-to-r from-red-600 via-rose-600 to-emerald-600 hover:from-red-500 hover:to-emerald-500 shadow-red-950/40 active:scale-[0.98]' : 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-900/30 active:scale-[0.98]'}`}>
+                    {submitting ? <><Loader2 size={18} className="animate-spin text-indigo-400"/> กำลังออกเลขรับ...</> : <>{xmasMode ? <span>🎄</span> : <Save size={18}/>} ยืนยันลงรับ ({activeNextNumber}/{CURRENT_YEAR_SHORT})</>}
                   </button>
                 )}
                 
