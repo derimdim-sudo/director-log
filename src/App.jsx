@@ -120,8 +120,8 @@ const STATUS_OPTIONS = [
   ...Object.entries(STATUS_LEVELS).map(([key, cfg]) => ({ value: key, label: cfg.label }))
 ];
 
-// --- Helper: Compress Image before sending to Gemini Vision API ---
-const compressImageToBase64 = (file, maxDim = 1600, quality = 0.82) => {
+// --- Helper: Compress Image before sending to Gemini Vision API (คมชัดสูงสำหรับอ่านฟอนต์เลขไทยสารบรรณ) ---
+const compressImageToBase64 = (file, maxDim = 1850, quality = 0.86) => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("ไม่สามารถอ่านไฟล์รูปภาพได้"));
@@ -143,6 +143,8 @@ const compressImageToBase64 = (file, maxDim = 1600, quality = 0.82) => {
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, width, height);
         const dataUrl = canvas.toDataURL('image/jpeg', quality);
         const base64Data = dataUrl.split(',')[1];
@@ -152,6 +154,42 @@ const compressImageToBase64 = (file, maxDim = 1600, quality = 0.82) => {
     };
     reader.readAsDataURL(file);
   });
+};
+
+// 🔢 ฟังก์ชันแปลงเลขไทย (๐-๙) เป็นเลขอารบิก (0-9) ด้วยโค้ดคณิตศาสตร์ 100% (ไม่มีวันแปลงสลับหลักผิด!)
+const THAI_DIGIT_MAP = {
+  '๐': '0', '๑': '1', '๒': '2', '๓': '3', '๔': '4',
+  '๕': '5', '๖': '6', '๗': '7', '๘': '8', '๙': '9',
+};
+
+const convertThaiDigitsToArabic = (text, preserveZoneNumber = false) => {
+  if (typeof text !== 'string' || !text) return '';
+  if (!preserveZoneNumber) {
+    return text.replace(/[๐-๙]/g, (ch) => THAI_DIGIT_MAP[ch] ?? ch);
+  }
+  // ในหัวข้อเรื่อง (subject) หากต้องการคงคำว่า "แดน ๑" - "แดน ๙" ตามราชการก็ได้ หรือแปลงเลขวันที่/จำนวนเงินทั้งหมดเป็นอารบิก
+  const placeholders = [];
+  const masked = text.replace(/แดน\s*[๐-๙]+/g, (match) => {
+    placeholders.push(match);
+    return `__ZONE_${placeholders.length - 1}__`;
+  });
+  const converted = masked.replace(/[๐-๙]/g, (ch) => THAI_DIGIT_MAP[ch] ?? ch);
+  return converted.replace(/__ZONE_(\d+)__/g, (_, idx) => placeholders[Number(idx)] || '');
+};
+
+const normalizeThaiMonthShort = (dateStr) => {
+  if (typeof dateStr !== 'string' || !dateStr) return '';
+  const converted = convertThaiDigitsToArabic(dateStr, false).trim();
+  const monthPairs = [
+    ['มกราคม', 'ม.ค.'], ['กุมภาพันธ์', 'ก.พ.'], ['มีนาคม', 'มี.ค.'], ['เมษายน', 'เม.ย.'],
+    ['พฤษภาคม', 'พ.ค.'], ['มิถุนายน', 'มิ.ย.'], ['กรกฎาคม', 'ก.ค.'], ['สิงหาคม', 'ส.ค.'],
+    ['กันยายน', 'ก.ย.'], ['ตุลาคม', 'ต.ค.'], ['พฤศจิกายน', 'พ.ย.'], ['ธันวาคม', 'ธ.ค.'],
+  ];
+  let out = converted.replace(/^วันที่\s*/g, '').replace(/เดือน\s*/g, '').replace(/พ\.ศ\.\s*/g, '');
+  for (const [fullM, shortM] of monthPairs) {
+    out = out.replace(new RegExp(fullM, 'g'), shortM);
+  }
+  return out.replace(/\s+/g, ' ').trim();
 };
 
 // --- Helper: Auto-discover available Gemini Flash-Lite / Vision models (Ultra Cost-Optimized) ---
@@ -198,18 +236,16 @@ const getAvailableGeminiModels = async (cleanKey) => {
       })
       .map(m => m.name.replace(/^models\//, ''));
 
-    // 💸 จัดลำดับให้รุ่นประหยัดสุด (Flash-Lite: ถูกกว่า 5-6 เท่า และเร็ว 1-2 วินาที) ขึ้นเป็นเบอร์ 1 เสมอ!
+    // 🎯 จัดลำดับให้รุ่นสายตาคมชัดสูงสุด (gemini-2.5-flash ตัวเต็ม) ขึ้นเป็นอันดับ 1 เพื่ออ่านฟอนต์เลขไทย TH Sarabun ได้แม่นยำคมกริบ!
     supported.sort((a, b) => {
       const score = (name) => {
         const isPreview = name.includes('preview') || name.includes('exp');
-        if (name === 'gemini-2.5-flash-lite') return 1;
-        if (name === 'gemini-2.0-flash-lite') return 2;
-        if (!isPreview && name.includes('flash-lite')) return 3;
-        if (name === 'gemini-2.5-flash') return 4;
-        if (name === 'gemini-2.0-flash') return 5;
-        if (!isPreview && name.includes('flash') && !name.includes('pro')) return 6;
-        if (name.includes('flash-lite')) return 7;
-        if (name.includes('flash') && !name.includes('pro')) return 8;
+        if (name === 'gemini-2.5-flash') return 1;
+        if (name === 'gemini-2.0-flash') return 2;
+        if (!isPreview && name.includes('flash') && !name.includes('lite') && !name.includes('pro')) return 3;
+        if (name === 'gemini-2.5-flash-lite') return 4;
+        if (name === 'gemini-2.0-flash-lite') return 5;
+        if (name.includes('flash') && !name.includes('pro')) return 6;
         return 10;
       };
       return score(a) - score(b);
@@ -238,24 +274,31 @@ const extractJsonObject = (rawText) => {
 const analyzeDocumentWithGemini = async (apiKey, pages) => {
   const cleanKey = apiKey.trim();
   const pageCount = pages.length;
-  const prompt = `คุณคือผู้เชี่ยวชาญงานสารบรรณราชการไทย อ่านรูปเอกสารและปกแฟ้มทั้ง ${pageCount} หน้านี้ (ตรวจดูทุกหน้าควบคู่กัน เช่น หากมีรูปหน้าปกแฟ้มที่มีป้ายชื่อพิมพ์ชัดๆ ให้ใช้เทียบสะกดชื่อ-นามสกุลและสังกัดให้แม่นยำ 100%) แล้วตอบเป็น JSON เท่านั้น:
+  const prompt = `คุณคือผู้เชี่ยวชาญงานสารบรรณราชการไทย อ่านรูปเอกสารและปกแฟ้มทั้ง ${pageCount} หน้านี้ (ตรวจดูทุกหน้าควบคู่กัน เช่น หากมีรูปปกแฟ้มที่มีป้ายชื่อพิมพ์ชัดๆ ให้ใช้เทียบสะกดชื่อ-นามสกุลและสังกัดให้แม่นยำ 100%) แล้วตอบเป็น JSON เท่านั้น:
 
-กฎสำคัญที่สุดในการอ่านตัวเลขไทยและลายมือ:
-- เทียบเลขไทยและตัวเขียนหวัดให้แม่นยำ: ๐=0, ๑=1, ๒=2, ๓=3 (ระวังสับสนกับ ๗), ๔=4 (มีหางชี้ขึ้นขวา), ๕=5 (มีม้วนขมวดบน), ๖=6, ๗=7 (หยักกลางแล้วลากหางลงขวา), /๘=8, ๙=9
-- ลายมือเลขอารบิกในช่องวันที่: เลข 7 มักมีขีดกลางหรือหัวแหลม (อย่าอ่านเป็น 1 หรือ 2), เลข 9 หัวกลมบนลากลง, เลข 2570/2569 ดูปี พ.ศ. ให้สมเหตุสมผล (เช่น ลาช่วง ม.ค. 2570 เขียนใบลา ธ.ค. 2569)
-- แปลงตัวเลขวันที่ จำนวนวัน และจำนวนเงินในผลลัพธ์ให้เป็น "เลขอารบิก (0-9)" เสมอ ยกเว้นชื่อหน่วยงาน/แดน เช่น "แดน ๓" คงตามต้นฉบับได้
+🔍 กฎเหล็กในการอ่านตัวเลขไทยตัวพิมพ์ (ฟอนต์ TH Sarabun / สารบรรณราชการ) ห้ามเดาและห้ามแปลงเลขในใจ:
+- ให้ "คัดลอกตัวเลขไทยตามรูปร่างที่พิมพ์บนกระดาษตรงๆ (๐ ๑ ๒ ๓ ๔ ๕ ๖ ๗ ๘ ๙)" ออกมาได้เลย ไม่ต้องแปลงเป็นอารบิกเอง (เดี๋ยวโปรแกรมจะแปลง ๐-๙ เป็น 0-9 ให้เอง เพื่อไม่ให้แปลงสลับหลักผิด!)
+- สังเกตจุดต่างของฟอนต์พิมพ์เลขไทยให้ขาด:
+  • ๐ (ศูนย์) = วงกลมเกลี้ยง ไม่มีหัวม้วนด้านใน vs ๑ (หนึ่ง) = มีหัวม้วนกลมด้านในซ้ายแล้วโค้งครอบลงขวา
+  • ๒ (สอง) = มีหัวซ้าย หยักขึ้นลง ๒ ยอด มีหางตั้งขึ้นขวา
+  • ๓ (สาม) = โค้งสองหยักมนเหมือนตัว m ไม่มีหางยาวชี้ขึ้นขวา vs ๗ (เจ็ด) = มีหยักกลางแล้ว "มีหางยาวลากชี้เฉียงขึ้นขวาบน" (ระวังมาก! ๓ ไม่มีหางชี้ขึ้น ส่วน ๗ มีหางชี้ขึ้นขวาเหมือนเลข ๒)
+  • ๔ (สี่) = ด้านซ้ายม้วนตวัดโค้งเปิดด้านบน หางชี้เฉียงขึ้นขวาบน ไม่มีม้วนขมวดกลมทับเส้นบน vs ๕ (ห้า) = เหมือน ๔ แต่ตรงปลายบนมี "วงกลมขมวดม้วนปมชัดเจน"
+  • ๖ (หก) = หัวกลมอยู่ล่างซ้าย โค้งขึ้นแล้วหางสะบัดออกซ้ายบน vs ๙ (เก้า) = หัวกลมอยู่ล่างซ้าย หยักแหลมด้านล่างแล้วหางชี้เฉียงขึ้นขวาบน
+  • ๘ (แปด) = หยักคู่ด้านล่างคล้ายหัวใจคว่ำ ไม่มีหางยาวชี้ขึ้น
+- ตรวจทานความสมเหตุสมผลซ้ำเสมอ: เช่น ยอดเงินรวมในตารางต้องตรงกับตัวอักษรภาษาไทยในวงเล็บ "(...บาทถ้วน)" ถ้ามีวงเล็บตัวอักษรกำกับ เช่น "(หนึ่งหมื่นห้าพันหกสิบบาทถ้วน)" ให้ใช้ยืนยันตัวเลข 15,060 ให้ตรงกัน 100%! และวันที่ต้องเป็นไปได้จริง (1-31, พ.ศ. ๒๕๖๙ หรือ ๒๕๗๐)
 
-กฎพิเศษสำหรับ "ใบลา" ทุกประเภท (ใบลาพักผ่อน / ใบลาป่วย / ใบลากิจส่วนตัว / ใบลาคลอด ฯลฯ):
-- ต้องระบุ "ชื่อ-นามสกุลผู้ขอลา" ต่อท้ายหัวข้อ subject เสมอ! เช่น "ขออนุญาตลาพักผ่อน (นายปวริศ ฤทธิไกร)" โดยเช็กชื่อจากช่อง "ข้าพเจ้า...", ช่องวงเล็บใต้ลายเซ็น "(...)" และป้ายชื่อบนปกแฟ้ม (ถ้าถ่ายปกแฟ้มมาด้วย ป้ายพิมพ์บนปกแฟ้มจะสะกดแม่นยำที่สุด ให้นำคำนำหน้า นาย/นาง/นางสาว/ว่าที่ ร.ต. จากในใบลามารวมกับชื่อ-สกุลบนปกแฟ้ม)
-- ในช่อง note ของใบลา ให้สรุป: ตำแหน่ง (ถ้าอ่านได้), ลาตั้งแต่วันที่เท่าไรถึงเท่าไร และมีกำหนดกี่วันทำการ เช่น "เจ้าพนักงานราชทัณฑ์ปฏิบัติงาน ขอลาพักผ่อนวันที่ 7 - 11 ม.ค. 2570 (3 วันทำการ)"
+📋 กฎพิเศษสำหรับ "ใบลา" ทุกประเภท (ใบลาพักผ่อน / ใบลาป่วย / ใบลากิจส่วนตัว / ใบลาคลอด ฯลฯ):
+- ต้องระบุ "ชื่อ-นามสกุลผู้ขอลา" ต่อท้ายหัวข้อ subject เสมอ! เช่น "ขออนุญาตลาพักผ่อน (นายปวริศ ฤทธิไกร)" โดยเทียบจากช่อง "ข้าพเจ้า...", วงเล็บใต้ลายเซ็น และป้ายชื่อบนปกแฟ้ม
+- ในช่อง note ของใบลา ให้ระบุ: ตำแหน่ง (ถ้ามี), ลาตั้งแต่วันที่เท่าไรถึงเท่าไร และมีกำหนดกี่วันทำการ
 
-รูปแบบ JSON ที่ต้องตอบกลับ:
+รูปแบบ JSON ที่ต้องตอบกลับ (ใส่ช่อง _rawNumbersCheck ก่อนเพื่อทวนตัวเลขตามตาเห็น):
 {
-  "subject": "ข้อความหัวข้อ 'เรื่อง' ครบถ้วน ห้ามใส่คำว่า เรื่อง นำหน้า และห้ามย่อ ... (กรณีเป็นใบลาทุกชนิด ต้องต่อท้ายด้วย '(ชื่อ-นามสกุลผู้ลา)' เสมอ เช่น 'ขออนุญาตลาพักผ่อน (นายปวริศ ฤทธิไกร)')",
-  "docDate": "วันที่ที่เขียนหนังสือ/บันทึกข้อความมุมขวาบน แปลงเป็นเลขอารบิก+เดือนย่อ เช่น '9 ธ.ค. 2569' | แต่ถ้าในกระดาษเว้นว่างไว้ เช่น 'วันที่ .... ธันวาคม 2569' หรือไม่มีวันที่ ให้ใส่ '' เท่านั้น ห้ามเดาเอง",
+  "_rawNumbersCheck": "ทวนตัวเลขสำคัญตามที่เห็นบนกระดาษตรงๆ เช่น วันที่มุมขวาบน, ช่วงวันลา, จำนวนรายการ, ยอดเงินรวม + คำอ่านในวงเล็บ(ถ้ามี)",
+  "subject": "ข้อความหัวข้อ 'เรื่อง' ครบถ้วน ห้ามใส่คำว่า เรื่อง นำหน้า และห้ามย่อ ... (กรณีใบลาทุกชนิด ต้องต่อท้ายด้วย '(ชื่อ-นามสกุลผู้ลา)' เสมอ)",
+  "docDate": "วันที่ที่เขียนหนังสือ/บันทึกข้อความมุมขวาบน คัดลอกตามจริง เช่น '๑๔ ธ.ค. ๒๕๖๙' หรือ '9 ธ.ค. 2569' | แต่ถ้าในกระดาษเว้นว่างไว้ เช่น 'วันที่ .... ธันวาคม ๒๕๖๙' หรือไม่มีวันที่ ให้ใส่ '' เท่านั้น ห้ามเดาเอง",
   "department": "เลือก 1 ค่าที่ตรงส่วนราชการ/ป้ายหน้าแฟ้มที่สุดจาก: ${JSON.stringify(DEPARTMENTS)} (ถ้าเป็นหน่วยงานภายนอกเลือก 'หน่วยงานภายนอก/อื่นๆ')",
   "urgency": "เลือก 1 ค่า: 'normal', 'urgent' (ด่วน), 'very_urgent' (ด่วนมาก), 'most_urgent' (ด่วนที่สุด)",
-  "note": "กรณีใบลา: ระบุตำแหน่ง(ถ้ามี)+ช่วงวันที่ลา+จำนวนวัน | กรณีมีใบสั่งซื้อ/ตารางพัสดุ: 1-4 รายการระบุชื่อ+จำนวนครบและยอดรวม, 5 รายการขึ้นไประบุ 3-4 รายการแรก+(รวม X รายการ)และยอดรวม | กรณีบันทึกทั่วไป: สรุปใจความสำคัญสั้นๆ 1 ประโยคว่าขออะไร/ยอดเท่าไร (ตัวเลขใช้เลขอารบิกทั้งหมด)"
+  "note": "กรณีใบลา: ระบุตำแหน่ง(ถ้ามี)+ช่วงวันที่ลา+จำนวนวัน | กรณีมีใบสั่งซื้อ/ตารางพัสดุ: 1-4 รายการระบุชื่อ+จำนวนครบและยอดรวม, 5 รายการขึ้นไประบุ 3-4 รายการแรก+(รวม X รายการ)และยอดรวมให้ตรงกับคำอ่านในวงเล็บ | กรณีบันทึกทั่วไป: สรุปใจความสำคัญสั้นๆ 1 ประโยคว่าขออะไร/ยอดเท่าไร"
 }`;
 
   const imageParts = pages.map(p => ({
@@ -263,10 +306,11 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
   }));
 
   const discovered = await getAvailableGeminiModels(cleanKey);
-  const preferredCheapModels = ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  // 🎯 ใช้ gemini-2.5-flash (ตัวเต็ม) เป็นเบอร์ 1 สำหรับงานสแกนรูปภาพเอกสาร เพื่อให้สายตาอ่านฟอนต์เลขไทยแม่นยำสูงสุด!
+  const preferredVisionModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash-lite'];
   const modelsToTry = [
-    ...(cachedWorkingModel && !exhaustedModels.has(cachedWorkingModel) ? [cachedWorkingModel] : []),
-    ...preferredCheapModels.filter(m => discovered.length === 0 || discovered.includes(m)),
+    ...(cachedWorkingModel && !cachedWorkingModel.includes('lite') && !exhaustedModels.has(cachedWorkingModel) ? [cachedWorkingModel] : []),
+    ...preferredVisionModels.filter(m => discovered.length === 0 || discovered.includes(m)),
     ...discovered,
   ].filter((v, i, arr) => v && !exhaustedModels.has(v) && arr.indexOf(v) === i).slice(0, 10);
 
@@ -275,13 +319,13 @@ const analyzeDocumentWithGemini = async (apiKey, pages) => {
 
   for (const model of modelsToTry) {
     try {
-      // ปิดโหมดคิดในใจ (thinkingBudget: 0) สำหรับตระกูล 2.5 เพื่อไม่ให้เสียค่า Output Thinking Tokens แพงเกินจำเป็น
+      // เปิด thinkingBudget เล็กน้อย (128 tokens = ไม่ถึง 1 สตางค์) เฉพาะรุ่น 2.5-flash เพื่อให้ AI เทียบหัว-หางเลขไทยและตรวจยอดเงินกับคำอ่านในวงเล็บก่อนตอบ!
       const genConfig = {
-        temperature: 0.1,
-        maxOutputTokens: 520,
+        temperature: 0.05,
+        maxOutputTokens: 700,
       };
       if (model.includes('2.5')) {
-        genConfig.thinkingConfig = { thinkingBudget: 0 };
+        genConfig.thinkingConfig = { thinkingBudget: model.includes('lite') ? 0 : 128 };
       }
 
       const response = await fetch(
@@ -534,14 +578,13 @@ const askAssistantWithGemini = async (apiKey, question, docsContext, walletInfo)
   const discovered = await getAvailableGeminiModels(cleanKey);
   const preferred = ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
   const modelsToTry = [
-    ...(cachedWorkingModel && !exhaustedModels.has(cachedWorkingModel) ? [cachedWorkingModel] : []),
     ...preferred.filter(m => discovered.length === 0 || discovered.includes(m)),
     ...discovered,
   ].filter((v, i, arr) => v && !exhaustedModels.has(v) && arr.indexOf(v) === i).slice(0, 6);
 
   const nowStr = new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
   const prompt = `คุณคือผู้ช่วยอัจฉริยะประจำ "ระบบรับหนังสือเสนอ ผอ. ทัณฑสถานวัยหนุ่มกลาง" (วันนี้คือ ${nowStr})
-ข้อมูลเครดิต AI ปัจจุบัน: เติมไว้ ${walletInfo.totalTopup.toFixed(2)} บาท | ใช้ไปแล้ว ${walletInfo.totalSpent.toFixed(2)} บาท | คงเหลือประมาณ ${walletInfo.remaining.toFixed(2)} บาท (สแกนได้อีกประมาณ ${Math.floor(walletInfo.remaining / 0.03).toLocaleString()} ฉบับ)
+ข้อมูลเครดิต AI ปัจจุบัน: เติมไว้ ${walletInfo.totalTopup.toFixed(2)} บาท | ใช้ไปแล้ว ${walletInfo.totalSpent.toFixed(2)} บาท | คงเหลือประมาณ ${walletInfo.remaining.toFixed(2)} บาท (โหมดคมชัดสูง สแกนได้อีกประมาณ ${Math.floor(walletInfo.remaining / 0.07).toLocaleString()} ฉบับ)
 
 สรุปรายการหนังสือในฐานข้อมูลที่เกี่ยวข้องกับคำถาม (${docsContext.matchedCount} รายการ จากทั้งหมด ${docsContext.totalCount} ฉบับ):
 ${docsContext.lines}
@@ -608,7 +651,7 @@ const WalletAssistantModal = ({
   const totalSpent = baseSpent + trackedSpent;
   const remaining = Math.max(0, totalTopup - totalSpent);
   const pctLeft = totalTopup > 0 ? Math.min(100, Math.max(0, (remaining / totalTopup) * 100)) : 0;
-  const estScansLeft = Math.floor(remaining / 0.03);
+  const estScansLeft = Math.floor(remaining / 0.07);
 
   const openEditWallet = () => {
     setEditTopup(totalTopup.toFixed(2));
@@ -756,7 +799,7 @@ const WalletAssistantModal = ({
               <div className="p-3.5 rounded-xl bg-slate-900/70 border border-white/5">
                 <span className="text-[11px] text-slate-400 font-bold block">สแกนได้อีกประมาณ</span>
                 <span className="text-lg font-extrabold text-indigo-300">~{estScansLeft.toLocaleString()} ฉบับ</span>
-                <span className="text-[11px] text-slate-500 block">เฉลี่ย ~3 สตางค์ / ฉบับ</span>
+                <span className="text-[11px] text-slate-500 block">โหมดคมชัดสูง (~7 สตางค์/ฉบับ)</span>
               </div>
               <div className="p-3.5 rounded-xl bg-slate-900/70 border border-white/5">
                 <span className="text-[11px] text-slate-400 font-bold block">สแกนเพิ่มจากจุดตั้งต้น</span>
@@ -1909,10 +1952,11 @@ export default function App() {
       const result = await analyzeDocumentWithGemini(activeKey, targetPages);
 
       if (result.subject) {
-        setSubject(result.subject.trim());
+        // แปลงเลขไทยในหัวข้อเรื่องเป็นเลขอารบิก (ยกเว้นชื่อแดน เช่น "แดน ๓" คงตามต้นฉบับราชการไว้ให้สวยงาม)
+        setSubject(convertThaiDigitsToArabic(result.subject.trim(), true));
       }
       if (typeof result.docDate === 'string') {
-        const cleanedDate = result.docDate.trim();
+        const cleanedDate = normalizeThaiMonthShort(result.docDate);
         // หากในกระดาษมีจุดไข่ปลา ... หรือขีดเว้นว่าง ไม่ต้องนำมาใส่
         setDocDate(cleanedDate.includes('..') || cleanedDate === '-' ? '' : cleanedDate);
       }
@@ -1926,7 +1970,8 @@ export default function App() {
         setUrgency(result.urgency);
       }
       if (typeof result.note === 'string') {
-        setNote(result.note.trim());
+        // แปลงเลขไทยทุกตัวในช่องหมายเหตุ/รายการสั่งซื้อ/ยอดเงิน ให้เป็นเลขอารบิกด้วยโค้ด 100%
+        setNote(convertThaiDigitsToArabic(result.note.trim(), false));
       }
       if (result._scanCostTHB) {
         recordAiUsageCost(result._scanCostTHB, true);
@@ -1956,9 +2001,9 @@ export default function App() {
     setHasAnalyzedCurrentPages(false);
 
     try {
-      // ย่อขนาดภาพที่ 1350px คุณภาพ 0.78 (อ่านลายมือใบลาและเลขไทยคมชัดขึ้นมาก ขณะที่ยังประหยัด ~3 สตางค์/ฉบับ)
+      // 🔍 เพิ่มความละเอียดภาพเป็น 1850px คุณภาพสูง 0.86 เพื่อให้หัว-หางเลขไทยฟอนต์ TH Sarabun คมกริบ ไม่เบลอติดกัน!
       const compressedNewPages = await Promise.all(
-        files.map(f => compressImageToBase64(f, 1350, 0.78))
+        files.map(f => compressImageToBase64(f, 1850, 0.86))
       );
       setScannedPages(prev => append ? [...prev, ...compressedNewPages] : compressedNewPages);
     } catch (err) {
